@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Qwenwork API",
+    "description": "Connect a company-authorized QwenWork account to DeepSeek Harness without an API key or resident gateway. Includes account-driven model discovery, per-model switches, image input and probes; adds explicit two-hop transport timers, a 180-second first-output stop, cancellation propagation, zero automatic retries and native context compaction around 160k tokens.",
+    "detail": "docs/DETAIL.md"
+  }
+}

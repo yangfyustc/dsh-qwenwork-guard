@@ -1,0 +1,70 @@
+{
+  "name": "dsh-qwenwork-guard",
+  "displayName": "Qwenwork API",
+  "version": "0.5.1",
+  "description": "Qwenwork API：把千问办公（QwenWork）接入 DeepSeek Harness 的模型供应商插件，保留浏览器授权、回环反代、模型目录、逐模型能力设置，并内置两跳显式超时、180 秒首段输出早停、取消传播、零自动重试和原生上下文自动压缩。",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": "^0.3.0-rc.1"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icons/qwenwork-api.png"
+  },
+  "files": [
+    "lib",
+    "icons",
+    "locale",
+    "docs",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    ".qwenwork-runtime/qoder-auth-wasm/qoder_auth_wasm_bg.wasm"
+  ],
+  "scripts": {
+    "test": "node --test --test-timeout=30000 \"test/*.test.mjs\"",
+    "test:offline": "node --test --test-isolation=none --test-timeout=30000 \"test/*.test.mjs\"",
+    "client": "node scripts/client.mjs",
+    "manifest": "node scripts/validate-manifest.mjs",
+    "check": "npm run manifest && npm test && npm run client",
+    "smoke": "node scripts/smoke.mjs",
+    "capabilities": "node scripts/capabilities.mjs",
+    "mount": "node scripts/mount.mjs",
+    "fence": "node scripts/fence.mjs",
+    "runtime": "node scripts/extract-runtime.mjs ./.rt/node_modules"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm-pi-ai": "^0.3.0-rc.1",
+    "@earendil-works/pi-ai": ">=1.0.0-0 <2.0.0"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "qwenwork",
+    "model-provider"
+  ]
+}

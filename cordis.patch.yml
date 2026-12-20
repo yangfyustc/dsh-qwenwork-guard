@@ -1,0 +1,43 @@
+# Register the QwenWork provider without changing the profile's default model.
+# The account is authorized from the plugin's settings card: one browser
+# authorization, no API key and no pasted code.
+#
+# Guard defaults (0.5):
+# - wait at most 180 s for the first useful output;
+# - allow at most 180 s with no semantic stream progress after it starts;
+# - surface a slow/failed attempt to the human instead of auto-retrying it.
+# apply(ctx, config) reads these values directly; keeping them here makes a
+# fresh install start protected without introducing a new module dependency.
+- insert:
+    - id: dsh-qwenwork-guard
+      name: dsh-qwenwork-guard
+      config:
+        firstOutputTimeoutMs: 180000
+        streamIdleTimeoutMs: 180000
+        maxRetries: 0
+
+# Compression stays in DSH's built-in compaction subsystem, not in the qwenwork
+# shim. Its default threshold for an advertised 1M-token window is ~800k, well
+# above the ~233k region where this account first showed slow responses.
+# Tune only the qwenwork/deepseek-flash route: compact at ~160k, retain ~29k of
+# recent history verbatim, and write summaries through the company account too.
+# Self-hosted / other providers keep the DSH defaults.
+- id: compaction-basic
+  name: "@deepseek-ai/dsh-compaction-basic"
+  disabled: false
+  config:
+    auto: true
+    modelPolicies:
+      - provider: qwenwork
+        model: deepseek-flash
+        thresholdRatio: 0.16
+        retainRatio: 0.03
+        summarizationProvider: qwenwork
+        summarizationModel: qwen3.8-flash
+
+# The DSH desktop composition ships the compaction backend disabled in this
+# profile. Expose the same backend's idle-only manual trigger as well; its
+# lifecycle stays in DSH and uses the policy above.
+- id: command-compact
+  name: "@deepseek-ai/dsh-command-compact"
+  disabled: false
