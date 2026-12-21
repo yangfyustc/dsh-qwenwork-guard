@@ -186,6 +186,7 @@ const modules = [
   'lib/resilience.mjs',
   'lib/shim.mjs',
   'lib/store.mjs',
+  'lib/telemetry.mjs',
   'lib/transport.mjs',
   'lib/wasm.mjs',
 ]

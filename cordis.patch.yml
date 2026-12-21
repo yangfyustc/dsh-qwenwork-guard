@@ -2,19 +2,26 @@
 # The account is authorized from the plugin's settings card: one browser
 # authorization, no API key and no pasted code.
 #
-# Guard defaults (0.5):
+# Guard defaults (0.6):
 # - wait at most 180 s for the first useful output;
 # - allow at most 180 s with no semantic stream progress after it starts;
-# - surface a slow/failed attempt to the human instead of auto-retrying it.
-# apply(ctx, config) reads these values directly; keeping them here makes a
-# fresh install start protected without introducing a new module dependency.
+# - hand transient failures to DSH llm-retry: five persisted step retries with
+#   bounded exponential backoff (500 ms .. 10 s, 10% jitter), at most 50 s of
+#   scheduled waiting in total; each retry is a newly billed provider request;
+# - record metadata-only recovery events in $DSH_HOME/.qwenwork-recovery.jsonl.
+# The shim itself still makes exactly one upstream HTTP attempt per call.
 - insert:
     - id: dsh-qwenwork-guard
       name: dsh-qwenwork-guard
       config:
         firstOutputTimeoutMs: 180000
         streamIdleTimeoutMs: 180000
-        maxRetries: 0
+        maxRetries: 5
+        retryInitialDelayMs: 500
+        retryMaxDelayMs: 10000
+        retryJitterRatio: 0.1
+        telemetryEnabled: true
+        telemetryMaxBytes: 1048576
 
 # Compression stays in DSH's built-in compaction subsystem, not in the qwenwork
 # shim. Its default threshold for an advertised 1M-token window is ~800k, well

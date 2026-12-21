@@ -1,12 +1,13 @@
 <div align="center">
   <img src="icons/qwenwork-api.png" width="112" height="112" alt="Qwenwork API 图标">
   <h1>Qwenwork API</h1>
-  <p><strong>把千问办公（QwenWork）接入 DeepSeek Harness —— 带 180 秒早停、取消传播、零自动重试与 16 万 token 自动压缩。</strong></p>
+  <p><strong>把千问办公（QwenWork）接入 DeepSeek Harness —— 带 180 秒早停、DSH 步骤级持久自动重试、取消传播与 16 万 token 自动压缩。</strong></p>
   <p>
-    <img alt="Version 0.5.1" src="https://img.shields.io/badge/version-0.5.1-4D6BFE?style=flat-square">
+    <a href="https://github.com/yangfyustc/dsh-qwenwork-guard/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yangfyustc/dsh-qwenwork-guard/actions/workflows/ci.yml/badge.svg"></a>
+    <img alt="Version 0.6.0" src="https://img.shields.io/badge/version-0.6.0-4D6BFE?style=flat-square">
     <img alt="DSH ^0.3.0-rc.1" src="https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-111827?style=flat-square">
     <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square">
-    <img alt="104 offline tests passing" src="https://img.shields.io/badge/offline_tests-104%20passed-22C55E?style=flat-square">
+    <img alt="114 offline tests passing" src="https://img.shields.io/badge/offline_tests-114%20passed-22C55E?style=flat-square">
   </p>
 </div>
 
@@ -22,7 +23,10 @@
 - **180 秒首段早停。** 从请求发出起，只有真正的正文、思考、工具调用或结束标记才算有效输出；空事件和保活流量不能给挂起的请求“续命”。
 - **流中空闲保护。** 开始输出后若连续 180 秒没有新的有效进展就取消；持续有进展的长回答不会被总时限误杀。
 - **停止按钮会真正取消上游。** DSH 取消或用户中止时，取消信号沿 OpenAI SDK → 回环 shim → 签名上游请求传播，不把旧请求留在后台。
-- **默认零自动重试。** 超时、服务端错误和传输错误直接结束该轮并交给人决定，不再静默重发多次。超时消息明确要求人工接管，不再只给一个 `UND_ERR_HEADERS_TIMEOUT`。
+- **超时或断流会由 DSH 自动恢复，而不是立刻要求人工接管。** 插件把 `TIMEOUT`、`TRANSPORT`、`SERVER`、`RATE_LIMIT`、`EMPTY_RESPONSE`、`INVALID_TOOL_ARGUMENTS` 交给已启用的 `@deepseek-ai/dsh-llm-retry`：默认最多重试 **5 次**（连同首试共最多 6 次请求），从 500 ms 到 10 s 的指数退避、10% 抖动。每次重试都先在会话日志持久化，再等待、再重跑失败的模型步骤；取消后不会留下后台重试。认证、额度不足、无效请求、上下文溢出仍直接交给人，不盲目重试。
+- **不重复输出。** shim 每次调用仍只发一次上游 HTTP 请求；重试是 DSH 的持久步骤级动作，在已提交的输出/工具结果之后走同一会话历史恢复，不在插件内部偷偷重放 HTTP 流。每次重试都是另一次计费请求。
+- **只记元数据的恢复账本。** 在 `$DSH_HOME/.qwenwork-recovery.jsonl` 追加每次提供方请求的结果，以及 DSH 最终“继续重试 / 交回人工 / 取消”的决定。字段不含提示词、输出、工具参数、请求头或密钥；单文件约 1 MiB 后轮转，只保留当前与上一段；遥测写失败不影响模型请求。
+- **跨 Host 重启自动续跑由 DSH 官方可选 bundle 提供。** 本机已验证的 DSH Desktop `0.3.0-rc.4` profile 已启用随安装自带的 `@deepseek-ai/dsh-session-auto-resume@0.3.0-rc.4`（不是从 registry 安装的旧版，也不是本插件的依赖）；其 entry 为 `enabled:true / fiberPhase:active`，`sessionAutoResume` 服务可查。默认 `policy:resume`（上次 Host 稳定运行后被中断的普通会话自动继续）与 `unsettledPolicy:ask`（启动后过早退出、疑似崩溃循环时先在恢复卡片询问）。它只标记**启用期间新开始的回合**，所以启用时已经运行的本回合不会被继续。其他 profile 如需此能力，应在 DSH 插件页的“更多 → 实验性插件”中自行打开“会话续跑”。
 - **约 16 万 token 原生自动压缩。** 只给 `qwenwork/deepseek-flash` 设置更早的策略：到阈值时由 DSH 原生压缩子系统生成摘要，保留近期原文，然后继续会话；其他模型/provider 维持默认。
 - **完整保留原插件能力。** 浏览器登录、账号模型目录、逐模型开关、上下文/图片/思考强度覆盖、图片输入、额度与有效期展示、只读账号探针、逐模型探针与设置页都可继续使用。
 
@@ -34,15 +38,16 @@
 | 真实自动压缩 | 在上下文压力 **470,365 tokens** 时触发；`compaction/start → summary → end` 完整落盘；随后压力降到 **55,166 tokens**，会话继续 |
 | 摘要明细 | 遮蔽旧上下文 **361,442 tokens**；由 `qwenwork/qwen3.8-flash` 摘要，耗时约 **56.5 秒**，未触及 180 秒超时线 |
 | 零积分探针 | 使用新的显式传输，**178 ms** 返回“凭据有效，网关可达”；只读账号接口，不发对话、不生成 token |
-| 离线回归 | **104 / 104** 通过，含真实本机 socket 的首段超时、流空闲、取消传播与 SSE 错误测试 |
+| 离线回归 | **114 / 114** 通过，含真实本机 socket 的首段超时、流空闲、取消传播、SSE 错误、恢复策略、Retry-After 与遥测脱敏测试 |
+| 跨重启续跑接线 | 官方 auto-resume `0.3.0-rc.4` 已启用且 `active`，运行中的 `sessionAutoResume` 服务与 Config schema 均已核实；尚未做真实 Host 重启/崩溃后的端到端续跑演练 |
 
-尚未在真实环境等一次连续 180 秒无首段输出的慢请求（该路径由本机 HTTP 测试覆盖）；积分账单的实际扣减也未核对。完整证据与限制见 [抗挂起与压缩说明](docs/RESILIENCE.md)。
+尚未在真实环境等一次连续 180 秒无首段输出的慢请求（该路径由本机 HTTP 测试覆盖）；积分账单的实际扣减也未核对。恢复账本目前只有成功尝试，还没有真实重试或跨重启恢复样本；重启续跑执行器属于 DSH 官方插件，不在本仓库测试集内。完整证据与限制见 [抗挂起与压缩说明](docs/RESILIENCE.md)。
 
 ## 安装
 
 **要求：** DeepSeek Harness Desktop，已验证 `0.3.0-rc.4`；包支持范围为 DSH `^0.3.0-rc.1`。插件没有需要额外安装的第三方运行时依赖，开发测试使用 Node 22.19+ 或 24+。
 
-1. 获取本仓库源码：上传到 GitHub 后用 `git clone` 或 **Code → Download ZIP**，也可直接使用已下载的目录。
+1. 获取本仓库源码：[`yangfyustc/dsh-qwenwork-guard`](https://github.com/yangfyustc/dsh-qwenwork-guard)，可 `git clone https://github.com/yangfyustc/dsh-qwenwork-guard.git`，或在 GitHub Releases 下载打包好的发布包，也可直接使用已下载的目录。
 2. 打开 DSH → **设置 → 插件 → 添加插件**，选择仓库目录 `dsh-qwenwork-guard`。
 3. 确认插件列表出现 **Qwenwork API** 且为启用状态。
 4. 打开 **设置 → Qwenwork API → 登录**，在浏览器完成授权；授权完成后回到 DSH。
@@ -65,9 +70,12 @@
 
 | 配置 | 默认值 | 行为 |
 | --- | ---: | --- |
-| `firstOutputTimeoutMs` | `180000` | 等待首段有效输出的总预算；超时主动 abort，返回明确的人工接管错误 |
+| `firstOutputTimeoutMs` | `180000` | 等待首段有效输出的单次尝试预算；超时主动 abort，返回可分类错误并进入 DSH 重试判定，耗尽后才交回人工 |
 | `streamIdleTimeoutMs` | `180000` | 已开始输出后的有效进展间隔上限；有进展就重新计时 |
-| `maxRetries` | `0` | 不自动重试；即使调大，`retryableCodes` 也仅有 `RATE_LIMIT`，不包含 `TIMEOUT` / `SERVER` / `TRANSPORT` |
+| `maxRetries` | `5` | 交给 DSH `llm-retry` 的有界 normal-mode 重试次数；0 可恢复旧的单次尝试行为 |
+| `retryInitialDelayMs` / `retryMaxDelayMs` | `500` / `10000` | 本地指数退避起点与单次等待上限；`Retry-After` 也压到此上限内，避免 DSH 因等待过大直接放弃 |
+| `retryJitterRatio` | `0.1` | 退避抖动比例，范围 0–0.5 |
+| `telemetryEnabled` / `telemetryMaxBytes` | `true` / `1048576` | 本地恢复账本开关与轮转阈值 |
 
 时间预算按“插件最早停、传输兜底在后、SDK 最后”的层级设置：
 
@@ -78,16 +86,18 @@
 | DSH 流空闲看门狗 / OpenAI SDK timeout | 240 s |
 | 外层 `node:http(s)`（SDK → 本机 shim） | 300 s |
 
+以上都是**每次尝试**的预算，不是整个步骤的墙钟上限；重试后的新尝试重新计时。默认若每次都首段超时，名义时长约 `(5+1)×180 s + 退避`；五次本地退避的 nominal 基础合计 15.5 s、算术上限 50 s（详见 [恢复与预算说明](docs/RESILIENCE.md)）。流式输出只要持续有进展就不会被 180 s 总时限截断。
+
 错误行为：
 
-- **未开始响应时超时：** HTTP `504`，错误码 `upstream_first_output_timeout`，说明已等待多少秒以及请人工决定是否重试、切换模型或压缩上下文。
-- **已开始响应后停滞：** 流内 SSE error，错误码 `upstream_stream_idle_timeout`。
-- 不再先等隐式 300 秒、再被 SDK 归类成可重试的 `TIMEOUT` 并发起多轮重试。上游如果永久不返回有效内容，插件不能保证成功，只能保证按预算停止并把选择交给人。
-- 默认值在 [cordis.patch.yml](cordis.patch.yml) 的插件 `config` 中；`apply(ctx, config)` 直接读取它们，不依赖额外配置库。
+- **未开始响应时超时：** HTTP `504`，错误码 `upstream_first_output_timeout`，消息含阶段、秒数与可分类的 `timeout` token。首试可能显示为 `SERVER` 类但可重试；在流内出现则为 `TIMEOUT` 类可重试错误。
+- **已开始响应后停滞：** 流内 SSE error，错误码 `upstream_stream_idle_timeout`，可被 DSH 识别为 `TIMEOUT`。
+- **自动重试耗尽后**才由 DSH 将最后一次失败显示给人，消息也明确区分“按策略自动重试”和“重试耗尽才需要人工接管”。认证/额度/无效请求等不会自动重试；认证/额度问题仍需要人处理。
+- `cordis.patch.yml` 写入了默认值，`lib/index.js` 导出 `Config` schema（Schemastery）让插件管理器校验这些字段；`resolveGuardOptions` 对省略项补默认并验证字段间约束。
 
 ### 为什么需要这层
 
-原版在长会话、上下文很大时，Node 内嵌 undici 对回环 shim 的默认请求头计时器（300 秒）可能先于插件显式等待逻辑触发；而 shim 又要等上游首个有效输出后才发本地响应头。结果是用户看到裸的 `UND_ERR_HEADERS_TIMEOUT`，同时 DSH 还会把 `TIMEOUT` 自动重试多次。本版把两跳传输替换为有显式预算的 `node:http(s)` 实现，并在更早的 180 秒处给出可读、不可重试的错误。完整根因见 [开发记录](docs/RESILIENCE.md)。
+原版在长会话、上下文很大时，Node 内嵌 undici 对回环 shim 的默认请求头计时器（300 秒）可能先于插件显式等待逻辑触发；而 shim 又要等上游首个有效输出后才发本地响应头。结果是用户看到裸的 `UND_ERR_HEADERS_TIMEOUT`。本版把两跳传输替换为有显式预算的 `node:http(s)` 实现，并在 180 秒处给出可读、可分类的错误；随后由 DSH 自己的持久重试执行器按有界策略自动恢复。0.5.x 曾把 `maxRetries` 设为 0，等于主动关闭了 DSH 已经提供的恢复能力；0.6.0 重新接上它。完整根因见 [开发记录](docs/RESILIENCE.md)。
 
 ## 自动上下文压缩
 
@@ -124,6 +134,7 @@
 ## 隐私与安全
 
 - 凭据文件默认位于 `$DSH_HOME/.qwenwork-auth.json`（0600），退出登录即删除；模型开关与目录缓存是另外的本地文件，仓库不包含这些文件。
+- 恢复账本默认位于 `$DSH_HOME/.qwenwork-recovery.jsonl`（轮转段 `.1`），只记录时间、事件/阶段、错误分类、HTTP 状态、模型 id、耗时与接管计数等白名单元数据；不记录消息正文、提示词、输出、工具参数、请求头、令牌或错误原文。可用 `telemetryEnabled: false` 关闭。
 - 设置页的浏览器半拿不到 token；回环路由要求宿主鉴权，并做回环 `Host` / 同源检查。
 - 对话内容、工具结果、图片仍需发送给千问办公服务端处理，本插件不会把它们上传到别处；请按组织的审计、数据保留和模型使用政策决定能否使用。
 - 插件不关闭 TLS 校验，不对公网开监听端口。它不把 DSH 会话同步到千问办公网页的聊天列表，也不读取官方桌面客户端的登录文件。
@@ -135,7 +146,7 @@
 - 千问办公服务端协议与官方签名组件可能随时变化；模型、上下文窗口和可用性以账号目录与实际网关为准，内置快照只是兜底。不支持海外站或企业 VPC 的非标准接口。
 - 只提供单一“是否推理”开关的语义映射：DSH 任何非 `off` 的思考等级都映射为打开推理，不能保证不同等级对应不同推理预算。
 - 大上下文是否稳定取决于上游当前状态；180 秒预算保护的是客户端不无限挂住，不保证上游一定在预算内回复。
-- 原版 86 项离线测试继续保留，本 fork 新增 16 项超时/取消测试与 2 项品牌/图标回归测试，共 104 项。未验证项已在 [抗挂起与压缩说明](docs/RESILIENCE.md) 标明。
+- 原版 86 项离线测试继续保留，0.5.x 新增超时/取消与品牌/图标回归，0.6.0 再新增 10 项恢复策略、遥测脱敏、Retry-After 与单次 HTTP 尝试测试，共 **114** 项。真实故障注入的持续无人值守数据仍未取得，不能把离线通过写成“零人工接管”已经实现；未验证项已在 [抗挂起与压缩说明](docs/RESILIENCE.md) 标明。
 
 ## 开发与测试
 
@@ -154,8 +165,8 @@ npm run test:offline  # 不支持子进程的受限环境使用同一套离线�
 | 目录 / 文件 | 作用 |
 | --- | --- |
 | `lib/index.js`、`lib/adapter.mjs`、`lib/shim.mjs` | DSH provider 注册、pi-ai 适配、进程内 OpenAI-compatible 回环入口 |
-| `lib/transport.mjs`、`lib/resilience.mjs` | 两跳显式 Fetch、计时预算、看门狗与 retryPolicy |
-| `lib/chat.mjs`、`lib/errors.mjs` | 签名请求、SSE 解析、首段/空闲计时、取消传播、错误归一化 |
+| `lib/transport.mjs`、`lib/resilience.mjs` | 两跳显式 Fetch、计时预算、看门狗与交给 DSH 的 retryPolicy |
+| `lib/chat.mjs`、`lib/errors.mjs`、`lib/telemetry.mjs` | 签名请求、SSE 解析、首段/空闲计时、取消传播、错误归一化与仅元数据恢复账本 |
 | `lib/account.mjs`、`lib/store.mjs`、`lib/login.mjs`、`lib/probe.mjs` | OAuth、凭据存储、只读/模型探针 |
 | `lib/catalog*.mjs`、`lib/model-*.mjs` | 模型目录、覆盖层、逐模型开关与能力 |
 | `lib/panel*.mjs`、`lib/client.js`、`lib/http-fence.mjs` | 设置页宿主路由、载荷、React 浏览器半与安全围栏 |
@@ -164,6 +175,6 @@ npm run test:offline  # 不支持子进程的受限环境使用同一套离线�
 
 ## 致谢、来源与许可
 
-Qwenwork API 是独立派生版：从 [dsh-connect-qwenwork@0.4.4](https://github.com/ponm3ay/dsh-connect-qwenwork) 的 MIT 代码出发，保留其模型接入、设置页与探针，并合并抗挂起、取消传播、零重试与原生压缩增强。更上游的协议适配来自 [pi-qwenwork-provider](https://github.com/ErkundenSie/pi-qwenwork-provider) 与 [qwenwork-magpie](https://github.com/tianyn1990/qwenwork-magpie/tree/v0.1.0)。原始版权声明保留于 [LICENSE](LICENSE)，其他来源、固定提交和组件权利说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Qwenwork API 是独立派生版：从 [dsh-connect-qwenwork@0.4.4](https://github.com/ponm3ay/dsh-connect-qwenwork) 的 MIT 代码出发，保留其模型接入、设置页与探针，并合并抗挂起、取消传播、DSH 持久自动恢复与原生压缩增强。更上游的协议适配来自 [pi-qwenwork-provider](https://github.com/ErkundenSie/pi-qwenwork-provider) 与 [qwenwork-magpie](https://github.com/tianyn1990/qwenwork-magpie/tree/v0.1.0)。原始版权声明保留于 [LICENSE](LICENSE)，其他来源、固定提交和组件权利说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本仓库自有代码采用 [MIT License](LICENSE)；官方 WASM 组件不在此许可范围内。QwenWork、千问办公、DeepSeek、DeepSeek Harness 等名称归各自权利人所有。

@@ -123,12 +123,13 @@ Qwenwork API（技术包名 `dsh-qwenwork-guard`）把千问办公（QwenWork）
 - **授权已失效：** 在设置页重新点登录，不要手动配 API Key。
 - **模型列表没更新：** 点设置页的「刷新列表」。目录请求失败时会继续用缓存，没有缓存才用内置快照。
 - **一附加图片就报 `pi-ai image input requires the durable attachment service` 或 `Image request width must be a positive integer.`：** 两条都是本插件适配层缺件，不是上游拒绝，也不是「图片」开关没打开——0.4.2 之前没接 DSH 的附件存储，0.4.3 之前没给 pi-ai 的请求图预算，所以图片轮次在 DSH 里就走不下去。升到 0.4.3 后重启 DSH（插件在启动时加载）即可。
-- **DeepSeek-V4.1-Flash 到输出上限却没有正文或工具调用：** 通常是思考用尽了单次输出预算，不是上下文满了。在消息里指定第一个小步骤，或换个模型。插件不会自动重试或换模型。
+- **DeepSeek-V4.1-Flash 到输出上限却没有正文或工具调用：** 通常是思考用尽了单次输出预算，不是上下文满了。在消息里指定第一个小步骤，或换个模型。插件不会自行换模型；0.6.0 起默认允许 DSH 对空响应/无效工具参数做有界自动重试，重试仍失败时需要人调整步骤或模型。
 
 ## 隐私与兼容性
 
 - 插件不把 DSH 会话同步到千问办公的聊天列表。发给模型的提示词、上下文、工具结果和图片仍由千问办公服务端处理；用组织账号前请确认组织的审计和数据处理政策。
 - 凭据只存在本机 `$DSH_HOME`，不出现在 profile 设置里，也不会发给浏览器那一半。
+- `$DSH_HOME/.qwenwork-recovery.jsonl` 是本插件自有的恢复元数据账本，不是 DSH 会话事件：不保存消息正文、提示词、输出、工具参数、请求头、令牌或错误原文；不含任何凭据。
 - 插件不关闭 TLS 校验，也不对公网开监听端口。不支持海外站或企业 VPC；官方客户端或服务接口升级可能影响兼容性。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

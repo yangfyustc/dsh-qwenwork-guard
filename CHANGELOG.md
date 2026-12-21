@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 — 接入 DSH 持久自动重试与本地恢复账本
+
+- **恢复能力改为接上 DSH 核心，不再由插件关掉**：把 `retryPolicy` 的 `maxRetries` 从 0 改为 5（连首试最多 6 次提供方请求），`retryableCodes` 为 `EMPTY_RESPONSE`、`INVALID_TOOL_ARGUMENTS`、`RATE_LIMIT`、`SERVER`、`TIMEOUT`、`TRANSPORT`；认证、额度、无效请求、上下文溢出仍不自动重试。执行器是已启用且活跃的 `@deepseek-ai/dsh-llm-retry`：每次重试先写入 `llm/retry`，可取消退避，再写 `llm/retry-started` 并重跑失败步骤；不是插件里另写一个后台定时器。
+- **限制等待与计费**：默认初始退避 500 ms、单次上限 10 s、指数增长、10% 抖动，名义基础等待 15.5 s，任何一次等待不超过 10 s，五次总等待上限 50 s；每次重试都是新的计费请求。180/210/240/300 s 各层仍按单次尝试预算工作，所以步骤总时长不是固定 180 s，而是随尝试次数和退避延长。
+- **修复会静默关掉重试的 429 细节**：普通 429 归为可重试的 `rate_limited`，只有明确的额度/积分耗尽信号才是 `insufficient_quota`；发往 DSH 的 `Retry-After` 从写死 60 s 改为压到 `maxDelayMs` 以内，避免 normal 模式因等待过大直接放弃重试。增加带 `timeout` / `connection transport` 分类词的英文错误说明，仍保留可读中文阶段、秒数与“重试耗尽才需人工接管”的提示。
+- **仅元数据的恢复账本**：新增 `lib/telemetry.mjs`，写 `$DSH_HOME/.qwenwork-recovery.jsonl`。每次上游 HTTP 尝试记录成功/失败/取消、错误分类、状态、耗时、模型；每个 DSH 最终决定记录 `retry` / `terminal` / `cancelled`。只有 `terminal` 计一次人工接管；重试与取消不计。字段白名单构造，不含凭据、正文、消息原文、提示词、工具参数或请求头；遥测故障静默降级、不影响请求。单文件默认 1 MiB，超过后轮转，只保留当前和 `.1`。这是插件自有账本，未新增 DSH 事件类型。
+- **配置与可视化契约**：`lib/index.js` 导出 Schemastery `Config` schema，新增 `retryInitialDelayMs`、`retryMaxDelayMs`、`retryJitterRatio`、`telemetryEnabled`、`telemetryMaxBytes`；运行期仍由不依赖额外库的 `resolveGuardOptions` 做默认值和字段间校验。`package.json` 将 `@deepseek-ai/schemastery` 列为 peer；沿用零运行时新增依赖策略。
+- **发布元数据归位**：`package.json` 的 `repository`、`homepage`、`bugs` 指向本项目实际公开仓库 [`yangfyustc/dsh-qwenwork-guard`](https://github.com/yangfyustc/dsh-qwenwork-guard)，README 加入本仓库 CI 徽章与真实 `git clone` 地址，品牌回归测试锁定这些归属，避免再指向派生上游。
+- **仍由 DSH 核心负责的部分**：上下文 checkpoint / `session-checkpoint-policy`、跨进程恢复执行器和 `@deepseek-ai/dsh-session-auto-resume` 均未由插件重新实现。插件不调用 `followup()`，避免与自动续跑争抢或重复发起轮次。**用户明确授权后，本机 profile 已启用随 DSH 安装自带的官方 auto-resume `0.3.0-rc.4`**（`set_bundle` 返回 `applied`，entry `enabled:true / fiberPhase:active`）；这是运行配置，不是本插件的依赖或代码，也未改变 `maxRetries` 等本插件策略。官方默认 `policy:resume` / `unsettledPolicy:ask`；它只标记启用期间的新回合，其跨重启续跑尚未在本会话做真实重启演练。
+- **验证口径**：离线测试 **114/114** 通过，新增 10 项覆盖分类、普通 429 与额度区分、策略上限、Retry-After 上限、遥测白名单与轮转、单次 HTTP 尝试不重放、取消传播、首段超时与流内部分输出后的失败只记一次。真实故障注入的连续无人值守运行仍未完成；“零人工接管”不是本次已证实的结论。
+
 ## 0.5.1 — Qwenwork API 品牌与公开仓库准备
 
 - **统一显示名称**：插件管理器与设置页的中英文 `meta.title`、设置页导航/页头、模型提供方显示名均改为 `Qwenwork API`；`package.json` 的 `displayName` 同步更新。`name: dsh-qwenwork-guard`、provider id `qwenwork`、bundle/路由标识与凭据文件名保持不变，兼容现有安装和会话。未登录提示中的设置页路径同步更新。

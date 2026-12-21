@@ -10,7 +10,7 @@ const json = (relative) => JSON.parse(read(relative))
 test('public plugin metadata and visible settings labels use the Qwenwork API name', () => {
   const manifest = json('package.json')
   assert.equal(manifest.name, 'dsh-qwenwork-guard')
-  assert.equal(manifest.version, '0.5.1')
+  assert.equal(manifest.version, '0.6.0')
   assert.equal(manifest.displayName, 'Qwenwork API')
   assert.match(manifest.description, /^Qwenwork API/)
   for (const locale of ['zh', 'en']) {
@@ -23,11 +23,11 @@ test('public plugin metadata and visible settings labels use the Qwenwork API na
   assert.match(client, /pageTitle: "Qwenwork API"/)
   assert.match(client, /label: function \(\) \{ return TEXT\.pageTitle; \}/)
   assert.match(read('lib/store.mjs'), /设置 → Qwenwork API/)
-  // This is a local fork; until the new repository exists, its manifest must
-  // not advertise the upstream fork's repository as its own.
-  assert.equal(manifest.repository, undefined)
-  assert.equal(manifest.homepage, undefined)
-  assert.equal(manifest.bugs, undefined)
+  // This fork now has its own public repository; never advertise the upstream
+  // fork's repository as its own.
+  assert.deepEqual(manifest.repository, { type: 'git', url: 'git+https://github.com/yangfyustc/dsh-qwenwork-guard.git' })
+  assert.equal(manifest.homepage, 'https://github.com/yangfyustc/dsh-qwenwork-guard#readme')
+  assert.deepEqual(manifest.bugs, { url: 'https://github.com/yangfyustc/dsh-qwenwork-guard/issues' })
 })
 
 test('the exported icon is the supplied 256px branding PNG', () => {

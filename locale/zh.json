@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Qwenwork API",
-    "description": "把千问办公（QwenWork）接入 DeepSeek Harness：用公司授权的账号登录，无需 API Key 或常驻网关。保留模型目录、逐模型开关、图片与探针；新增两跳显式超时、180 秒首段有效输出早停、取消传播、零自动重试，并在约 16 万 token 时自动压缩上下文。",
+    "description": "把千问办公（QwenWork）接入 DeepSeek Harness：用公司授权的账号登录，无需 API Key 或常驻网关。保留模型目录、逐模型开关、图片与探针；新增两跳显式超时、180 秒首段有效输出或流空闲早停、取消传播、DSH 持久自动重试、仅元数据的本地恢复账本，并在约 16 万 token 时自动压缩上下文。",
     "detail": "docs/DETAIL.md"
   }
 }

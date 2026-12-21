@@ -77,7 +77,11 @@ test('guard defaults keep 180 s early stops below DSH and both explicit transpor
   assert.equal(DEFAULT_STREAM_IDLE_TIMEOUT_MS, 180_000)
   assert.equal(guard.firstOutputTimeoutMs, 180_000)
   assert.equal(guard.streamIdleTimeoutMs, 180_000)
-  assert.equal(guard.maxRetries, 0)
+  assert.equal(guard.maxRetries, 5)
+  assert.equal(guard.retryInitialDelayMs, 500)
+  assert.equal(guard.retryMaxDelayMs, 10_000)
+  assert.equal(guard.retryJitterRatio, 0.1)
+  assert.equal(guard.telemetryEnabled, true)
   assert.equal(guard.inner.headersTimeoutMs, 210_000)
   assert.equal(guard.inner.bodyTimeoutMs, 210_000)
   assert.equal(guard.watchdogTimeoutMs, 240_000)
@@ -94,20 +98,39 @@ test('guard defaults keep 180 s early stops below DSH and both explicit transpor
   })
 })
 
-test('guard retry policy uses the resolved DSH shape and defaults to zero automatic retries', () => {
+test('guard retry policy uses the resolved DSH shape with bounded normal-mode retries', () => {
   const { retryPolicy } = resolveGuardOptions()
   assert.deepEqual(retryPolicy, {
     mode: 'normal',
-    maxRetries: 0,
-    retryableCodes: ['RATE_LIMIT'],
+    maxRetries: 5,
+    retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
     initialDelayMs: 500,
     maxDelayMs: 10_000,
     jitterRatio: 0.1,
   })
   assert.equal(resolveGuardOptions({ maxRetries: 2 }).retryPolicy.maxRetries, 2)
-  assert.ok(!resolveGuardOptions({ maxRetries: 2 }).retryPolicy.retryableCodes.includes('TIMEOUT'))
+  for (const transient of ['TIMEOUT', 'TRANSPORT', 'SERVER', 'RATE_LIMIT', 'EMPTY_RESPONSE']) {
+    assert.ok(resolveGuardOptions({ maxRetries: 2 }).retryPolicy.retryableCodes.includes(transient))
+  }
+  for (const terminal of ['AUTH', 'QUOTA', 'INVALID_REQUEST', 'ABORTED']) {
+    assert.ok(!resolveGuardOptions({ maxRetries: 2 }).retryPolicy.retryableCodes.includes(terminal))
+  }
+  assert.equal(resolveGuardOptions({ maxRetries: 0 }).retryPolicy.maxRetries, 0, 'single-attempt mode remains opt-in')
+  const tuned = resolveGuardOptions({ maxRetries: 3, retryInitialDelayMs: 1000, retryMaxDelayMs: 5000, retryJitterRatio: 0 })
+  assert.deepEqual({ ...tuned.retryPolicy }, {
+    mode: 'normal', maxRetries: 3,
+    retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+    initialDelayMs: 1000, maxDelayMs: 5000, jitterRatio: 0,
+  })
   assert.throws(() => resolveGuardOptions({ firstOutputTimeoutMs: 0 }), /positive integer/)
   assert.throws(() => resolveGuardOptions({ maxRetries: -1 }), /maxRetries/)
+  assert.throws(() => resolveGuardOptions({ maxRetries: 11 }), /maxRetries/)
+  assert.throws(() => resolveGuardOptions({ retryInitialDelayMs: 99 }), /retryInitialDelayMs/)
+  assert.throws(() => resolveGuardOptions({ retryInitialDelayMs: 20_000, retryMaxDelayMs: 10_000 }), /must not exceed/)
+  assert.throws(() => resolveGuardOptions({ retryMaxDelayMs: 999 }), /retryMaxDelayMs/)
+  assert.throws(() => resolveGuardOptions({ retryJitterRatio: 0.6 }), /retryJitterRatio/)
+  assert.throws(() => resolveGuardOptions({ telemetryEnabled: 'yes' }), /telemetryEnabled/)
+  assert.throws(() => resolveGuardOptions({ telemetryMaxBytes: 1 }), /telemetryMaxBytes/)
   assert.throws(() => resolveGuardOptions({ watchdogTimeoutMs: 180_000 }), /greater than/)
 })
 
@@ -116,7 +139,12 @@ test('the bundle config targets qwenwork deepseek-flash at about 160k pressure t
   for (const expected of [
     'firstOutputTimeoutMs: 180000',
     'streamIdleTimeoutMs: 180000',
-    'maxRetries: 0',
+    'maxRetries: 5',
+    'retryInitialDelayMs: 500',
+    'retryMaxDelayMs: 10000',
+    'retryJitterRatio: 0.1',
+    'telemetryEnabled: true',
+    'telemetryMaxBytes: 1048576',
     'provider: qwenwork',
     'model: deepseek-flash',
     'thresholdRatio: 0.16',
@@ -175,6 +203,8 @@ test('normalizeUpstreamError turns both undici timer codes into a clear manual-t
   assert.equal(headers.status, 504)
   assert.equal(headers.code, 'upstream_first_output_timeout')
   assert.match(headers.message, /180 秒/)
+  assert.match(headers.message, /timeout/)
+  assert.match(headers.message, /自动重试/)
   assert.match(headers.message, /人工接管/)
 
   const body = normalizeUpstreamError(Object.assign(new TypeError('fetch failed'), {
@@ -189,6 +219,8 @@ test('normalizeUpstreamError turns both undici timer codes into a clear manual-t
   assert.equal(network.code, 'upstream_transport_error')
   assert.equal(network.status, 502)
   assert.match(network.message, /ECONNRESET/)
+  assert.match(network.message, /connection transport/)
+  assert.match(network.message, /自动重试/)
 })
 
 test('nodeFetch streams HTTP responses with explicit timers and no dependency on global fetch', async (t) => {
