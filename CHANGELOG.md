@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1 — 修复千问办公工具调用参数拼接
+
+- **问题**：`qwen4-max` 经千问办公网关流式返回多个工具调用时，会把它们挤在同一个 tool-call index 下，`function.arguments` 被拼接成多个 JSON 值（实测为 `{"name":"dsh-doc"}{}` 与 `{"name":"dsh-doc"}{}{"file_path":"…"}`）。DSH 按单个 JSON 解析必然失败，整个回合以 `INVALID_TOOL_ARGUMENTS` 重试或中止，模型原本的意图没有问题。
+- **修复位置**：新增 `lib/tool-call-repair.mjs`，在回环 shim 把响应交给 DSH 之前修复；`lib/chat.mjs` 的流式与非流式聚合两条路径都接入。不改 DSH 核心，也不改动模型目录、授权、超时与重试策略。
+- **修复规则**：参数已是单个合法 JSON 时原样通过；否则用字符串/转义感知的扫描器把它拆成连续的完整顶层 JSON 值。每一段成为独立的工具调用，沿用原工具名；第一段保留原 call id，其余使用新 id。字符串里的花括号与转义引号不会被误拆。
+- **流式行为**：tool-call 增量按调用缓冲，在 finish_reason、后续非工具进度或流结束时统一修复并按顺序放行；`content`、`reasoning_content`、纯 role、usage 等其余事件原样直通，不增加正文首字延迟。与 tool-call 增量同包的 `finish_reason` 会等到修复后的调用发出后再发。
+- **边界**：只处理同一工具的多段完整 JSON 拼接；真正残缺或非 JSON 的参数保持原样，交给 DSH 原有重试。若模型把不同工具的参数拼在一起且同名信息不可恢复，本版不猜测工具名。
+- **验证口径**：离线测试 **130/130** 通过，新增 `test/tool-call-repair.test.mjs` 16 项，使用故障会话的真实坏参数覆盖拆分器、聚合修复、流式状态机，以及经 shim 与 `chatResponse` 的流式/非流式端到端回放；合法调用、纯文本与真正损坏参数保持原有行为。
+
 ## 0.6.0 — 接入 DSH 持久自动重试与本地恢复账本
 
 - **恢复能力改为接上 DSH 核心，不再由插件关掉**：把 `retryPolicy` 的 `maxRetries` 从 0 改为 5（连首试最多 6 次提供方请求），`retryableCodes` 为 `EMPTY_RESPONSE`、`INVALID_TOOL_ARGUMENTS`、`RATE_LIMIT`、`SERVER`、`TIMEOUT`、`TRANSPORT`；认证、额度、无效请求、上下文溢出仍不自动重试。执行器是已启用且活跃的 `@deepseek-ai/dsh-llm-retry`：每次重试先写入 `llm/retry`，可取消退避，再写 `llm/retry-started` 并重跑失败步骤；不是插件里另写一个后台定时器。

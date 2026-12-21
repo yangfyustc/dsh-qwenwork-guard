@@ -1,7 +1,7 @@
 {
   "name": "dsh-qwenwork-guard",
   "displayName": "Qwenwork API",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Qwenwork API：把千问办公（QwenWork）接入 DeepSeek Harness 的模型供应商插件。保留浏览器授权、模型目录与逐模型能力；接入 DSH 步骤级持久自动重试，配两跳显式超时、180 秒首段或流空闲早停、取消传播、原生上下文自动压缩和仅元数据的本地恢复账本。",
   "license": "MIT",
   "repository": {
