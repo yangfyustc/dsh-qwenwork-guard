@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2 — 适配 DSH 0.4.0-rc.1
+
+- **兼容声明**：`engines.dsh` 从 `^0.3.0-rc.1` 更新为 `^0.4.0-rc.1`；DSH peer 依赖同步到 `^0.4.0-rc.1`，`@deepseek-ai/schemastery` 同步到当前安装的 `~3.21.0`。`^0.3` 按 SemVer 不覆盖 0.4.0，旧声明会让 DSH 以 `incompatible-version` 跳过整包。
+- **恢复账本迁到 `agent/request-finish`**：DSH 已移除 `agent/request-error`，改为每次模型请求尝试结束都会派发的 `agent/request-finish`（`payload.config.provider`、`payload.reason`）。`lib/index.js` 改用新事件，由 `lib/telemetry.mjs` 的 `observeRequestFinish` 只为 `qwenwork` 路由的 `error` / `aborted` 结束原因记账；成功结束（`stop`、`tool-calls`、`max-tokens`）不写 `retry_decision`。监听器仍在最外层 `await next()` 后原样返回 action，不否决、不改写重试。重试执行本身仍由 DSH `llm-retry` 负责，`provider_attempt` 记录不受影响。
+- **压缩保留原文尾部**：DSH 0.4 默认 `retainTail: false`（把近期对话引用进检查点），此时 `retainRatio` / `retainTokens` 不生效。`cordis.patch.yml` 为 `qwenwork/deepseek-flash` 的 `modelPolicies` 补上 `retainTail: true`，恢复“约 16 万 token 触发压缩、保留约 2.9 万 token 近期原文”的原意；摘要仍走 `qwenwork/qwen3.8-flash`，其他 provider 保持 DSH 默认。DSH 0.4 的默认触发比例改为 0.9、压力公式不再扣输出上限，但本插件显式写死 `thresholdRatio: 0.16`，触发阈值仍约为 16 万。
+- **验证口径**：离线测试 **132/132** 通过（新增 `test/compatibility.test.mjs` 锁定声明与补丁、`test/recovery.test.mjs` 覆盖新事件观察器）；`scripts/validate-manifest.mjs` 与 `scripts/client.mjs` 通过。登录千问办公账号后实测：截至 2026-12-28 16:47，恢复账本记录 14 次 `qwenwork/deepseek-flash` 请求全部成功（含工具调用），真实模型调用链路在 0.4.0-rc.1 上可用；自动压缩与失败重试的账本记录尚未触发。
+
 ## 0.6.1 — 修复千问办公工具调用参数拼接
 
 - **问题**：`qwen4-max` 经千问办公网关流式返回多个工具调用时，会把它们挤在同一个 tool-call index 下，`function.arguments` 被拼接成多个 JSON 值（实测为 `{"name":"dsh-doc"}{}` 与 `{"name":"dsh-doc"}{}{"file_path":"…"}`）。DSH 按单个 JSON 解析必然失败，整个回合以 `INVALID_TOOL_ARGUMENTS` 重试或中止，模型原本的意图没有问题。

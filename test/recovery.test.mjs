@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   createRecoveryTelemetry,
   errorClassOfFailureCode,
+  observeRequestFinish,
   providerAttemptRecord,
   retryDecisionRecord,
 } from '../lib/telemetry.mjs'
@@ -142,6 +143,59 @@ test('only a terminal DSH decision is a manual-takeover hand-off; retry and canc
   assert.equal(cancelled.outcome, 'cancelled')
   assert.equal(cancelled.manualTakeover, false)
   assert.equal(retryDecisionRecord({ failure: { code: 'ABORTED' }, action: undefined }, WHEN).outcome, 'cancelled')
+})
+
+test('agent/request-finish observer records only failed qwenwork attempts', () => {
+  const recorded = []
+  const telemetry = { retryDecision: (input) => { recorded.push(input); return input } }
+  const failure = { code: 'SERVER', status: 504, message: 'must not be copied' }
+  const base = {
+    config: { provider: 'qwenwork', model: 'deepseek-flash' },
+    signal: new AbortController().signal,
+  }
+
+  assert.equal(observeRequestFinish(telemetry, { ...base, reason: { kind: 'stop' } }, undefined), false)
+  assert.equal(observeRequestFinish(telemetry, { ...base, reason: { kind: 'tool-calls' } }, undefined), false)
+  assert.equal(observeRequestFinish(telemetry, { ...base, reason: { kind: 'max-tokens', maxTokens: 32 } }, undefined), false)
+  assert.equal(observeRequestFinish(telemetry, {
+    ...base,
+    config: { provider: 'deepseek', model: 'deepseek-chat' },
+    reason: { kind: 'error', failure },
+  }, undefined), false)
+  assert.equal(recorded.length, 0, 'successful attempts and other providers never reach the ledger')
+
+  assert.equal(observeRequestFinish(telemetry, {
+    ...base,
+    reason: { kind: 'error', failure },
+  }, { kind: 'retry' }), true)
+  assert.equal(recorded[0].failure, failure)
+  assert.deepEqual(recorded[0].action, { kind: 'retry' })
+  assert.equal(recorded[0].signal, base.signal)
+  const retry = retryDecisionRecord(recorded[0], WHEN)
+  assert.equal(retry.outcome, 'retry')
+  assert.equal(retry.phase, 'agent-request-finish')
+  assert.equal(retry.manualTakeover, false)
+
+  assert.equal(observeRequestFinish(telemetry, {
+    ...base,
+    reason: { kind: 'error', failure },
+  }, undefined), true)
+  assert.equal(retryDecisionRecord(recorded[1], WHEN).outcome, 'terminal')
+  assert.equal(retryDecisionRecord(recorded[1], WHEN).manualTakeover, true)
+
+  const aborted = new AbortController()
+  aborted.abort()
+  assert.equal(observeRequestFinish(telemetry, {
+    ...base,
+    signal: aborted.signal,
+    reason: { kind: 'aborted', failure: { code: 'ABORTED' } },
+  }, undefined), true)
+  assert.equal(retryDecisionRecord(recorded[2], WHEN).outcome, 'cancelled')
+  assert.equal(retryDecisionRecord(recorded[2], WHEN).manualTakeover, false)
+
+  assert.equal(observeRequestFinish({
+    retryDecision() { throw new Error('ledger construction must never escape') },
+  }, { ...base, reason: { kind: 'error', failure } }, { kind: 'retry' }), false)
 })
 
 test('the local JSONL ledger is append-only, metadata-only, bounded and fail-open', (t) => {

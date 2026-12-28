@@ -68,7 +68,7 @@ Qwenwork API 从 `dsh-connect-qwenwork@0.4.4` 派生，以独立包名 `dsh-qwen
 文件：`$DSH_HOME/.qwenwork-recovery.jsonl`，是**插件自有文件**，不是 DSH session event，不改会话格式、不新增事件类型。每行一个 JSON：
 
 - `provider_attempt`：`ts`、`phase`（`first-output` / `stream-idle` / `transport` / `http` / `completed` / `cancelled`）、`outcome`、`errorClass`、`failureCode`、`statusCode`、`attempt: 1`、`model`、`durationMs`。
-- `retry_decision`：`ts`、`phase: agent-request-error`、`outcome`（`retry` / `terminal` / `cancelled`）、`errorClass`、`failureCode`、`statusCode`、`manualTakeover`、`providerRequestId`（仅形状安全的 id）。
+- `retry_decision`：`ts`、`phase: agent-request-finish`、`outcome`（`retry` / `terminal` / `cancelled`）、`errorClass`、`failureCode`、`statusCode`、`manualTakeover`、`providerRequestId`（仅形状安全的 id）。
 - 两类都有 `v`、`recovered`、`nextRetryAt`，但目前诚实留 `null`：`recovered` 不在缺少跨尝试关联键时臆测；`nextRetryAt` 的计划值/延迟归 DSH 的 `llm/retry` 会话事件所有，观察器拿到重试结果时已是退避结束。`attempt` 在重试决定记录也为 `null`，因为重试次数归 DSH 投影，不伪造。
 - 白名单构造：不写提示词、模型输出、工具参数、请求头、令牌、原始错误文本或会话消息。消息即使含密钥/提示词也不会进入记录。
 - 只追加；当前文件再加一行会越过阈值时轮转到 `.1`，覆盖上一段旧文件，因此只保留当前与上一段。追加/轮转失败都吞掉，不影响模型请求；`telemetryEnabled: false` 时不创建文件。
@@ -89,8 +89,8 @@ Get-Content "$env:USERPROFILE\.dsh\.qwenwork-recovery.jsonl" |
 - `lib/shim.mjs`：本地响应提前关闭会 abort 上游请求；请求体读取监听 `aborted`。错误路径把上限内的 `Retry-After` 真正转发给外层 SDK/DSH；默认从 60 s 改为 10 s。
 - `lib/errors.mjs`：归一化超时、传输错误、401/429；普通 429 与明确额度不足分开；保留脱敏。
 - `lib/resilience.mjs`：手写默认值和字段间校验，产出 DSH 已解析形态的不可变 `retryPolicy`；`retryInitialDelayMs ≤ retryMaxDelayMs`，次数限 0–10。
-- `lib/index.js`：导出 Schemastery `Config`（作为 peer 引用 DSH 已带的 `@deepseek-ai/schemastery`，未新增运行时第三方包）供设置/校验；用 `ctx.on('agent/request-error', handler, { prepend: true })` 观察最终决定，必须最外层才能在 `await next()` 后看到重试结果；原样返回 action，不否决、不改写。只在请求的 `provider === 'qwenwork'` 时记账。`inject` 仍为 `['llm']`。
-- `lib/telemetry.mjs`：新增零依赖的 `providerAttemptRecord` / `retryDecisionRecord` 纯构造器、`createRecoveryTelemetry` 追加器和 `errorClassOfFailureCode` 映射；`scripts/validate-manifest.mjs` 已将新模块纳入清单和语法检查。
+- `lib/index.js`：导出 Schemastery `Config`（作为 peer 引用 DSH 已带的 `@deepseek-ai/schemastery`，未新增运行时第三方包）供设置/校验；用 `ctx.on('agent/request-finish', handler, { prepend: true })` 观察最终决定，必须最外层才能在 `await next()` 后看到重试结果；原样返回 action，不否决、不改写。DSH 0.4 的 `agent/request-finish` 对每次尝试都会派发（包括成功），因此只在 `payload.config.provider === 'qwenwork'` 且 `payload.reason.kind` 为 `error` / `aborted` 时记账，失败信息取 `payload.reason.failure`。`inject` 仍为 `['llm']`。
+- `lib/telemetry.mjs`：零依赖的 `providerAttemptRecord` / `retryDecisionRecord` 纯构造器、`createRecoveryTelemetry` 追加器、`errorClassOfFailureCode` 映射，以及 0.6.2 新增的 `observeRequestFinish`（把 DSH 0.4 的 `agent/request-finish` payload 适配进账本）；`scripts/validate-manifest.mjs` 已将新模块纳入清单和语法检查。
 
 ### 仍属 DSH 核心、未在插件内重写的部分
 
@@ -112,6 +112,7 @@ Get-Content "$env:USERPROFILE\.dsh\.qwenwork-recovery.jsonl" |
       - provider: qwenwork
         model: deepseek-flash
         thresholdRatio: 0.16
+        retainTail: true
         retainRatio: 0.03
         summarizationProvider: qwenwork
         summarizationModel: qwen3.8-flash
@@ -120,10 +121,10 @@ Get-Content "$env:USERPROFILE\.dsh\.qwenwork-recovery.jsonl" |
   disabled: false
 ```
 
-只覆盖参数而实际插件仍 `enabled:false` 的旧问题已修复；真实会话曾触发压缩。策略计算（qwenwork 上报 `W=1,000,000`、输出预留约 `O=32,768`、默认 `headroomTokens=65,536`）：
+只覆盖参数而实际插件仍 `enabled:false` 的旧问题已修复；真实会话曾触发压缩。`retainTail: true` 是 DSH 0.4 的必需项：0.4 默认把近期对话引用进检查点，`retainTail` 为 `false` 时 `retainRatio` / `retainTokens` 不生效（`agent-request-finish` 与 `retainTail` 两处行为变化均来自 DSH 0.3.0-rc.4 之后发布的升级导引）。策略计算（qwenwork 上报 `W=1,000,000`、输出预留约 `O=32,768`、DSH 0.4 默认 `headroomTokens=32,768`；压力公式不再扣输出上限，但本插件显式写死 `thresholdRatio: 0.16`）：
 
-- 触发阈值 `floor(min(W×0.16, W−O−B)) = 160,000` tokens。
-- 保留近期原文 `floor((W−O)×0.03) = 29,016` tokens。
+- 触发阈值 `floor(min(W×0.16, W−headroom)) = 160,000` tokens。
+- 保留近期原文 `floor((W−O)×0.03) = 29,016` tokens（需 `retainTail: true`；摘要模型已配置，`minSummaryTokens` 门槛不适用）。
 - 只覆盖 `qwenwork/deepseek-flash`；摘要走公司账号的 `qwenwork/qwen3.8-flash`，消耗公司积分，摘要调用也受上述传输/重试策略约束。
 - 约 16 万/2.9 万是依据原会话在约 23.3 万后明显变慢而设的经验起始值，不是上游保证的安全阈值。很大的单条工具结果/图片仍可能使压力跳过阈值后再触发。
 - 摘要替换较早上下文，追加式会话日志仍保留旧内容；`/compact` 已启用。
@@ -139,6 +140,21 @@ Get-Content "$env:USERPROFILE\.dsh\.qwenwork-recovery.jsonl" |
 | 摘要耗时 / 模型 | 约 56.52 秒；`qwenwork / qwen3.8-flash` |
 | 被摘要遮蔽的旧上下文 / usage | 361,442 tokens；output 5,297、cacheWrite 345,984 tokens |
 | 后续压力 | 47 万余 → 55,166 tokens；之后步骤继续成功 |
+
+## 验证结果（0.6.2 · DSH 0.4.0-rc.1）
+
+离线：**132/132 通过**（在 0.6.1 的 130 项上新增 `test/compatibility.test.mjs` 锁定 0.4.0-rc.1 声明与两处行为适配，`test/recovery.test.mjs` 新增 `observeRequestFinish` 的 1 项测试覆盖 qwenwork 失败/成功结束原因、provider 过滤、重试/终态/取消与异常吞掉）。`scripts/validate-manifest.mjs`、`scripts/client.mjs` 通过。
+
+运行核对：
+
+- `cordis_inspect` Runtime 返回 `0.4.0-rc.1`。
+- 修改 manifest 后执行 `set_bundle`（`dsh-qwenwork-guard`，`enabled:true`）：`application: applied`、`warnings: []`、`changed:false`。
+- 重新读取 `list_bundles`：`dsh-qwenwork-guard` 版本 `0.6.2`、`enabled:true`、`installed:true`、`source: link:C:\Users\029895\Documents\deepseek-harness\default-workspace\dsh-qwenwork-guard`，无 `error`，有 row `include:dsh-qwenwork-guard`，`overrides: ["compaction-basic","command-compact"]`。
+- 重新读取 `list_plugins`：`include:dsh-qwenwork-guard` 为 `enabled:true / fiberPhase:active`。
+- `cordis_inspect` Host `Config.listConfigs`（name=`dsh-qwenwork-guard`）：1 条，`status: schema`。
+- `cordis_inspect` Client `Slots.listSubTree`（root=`settings.section`）：occupant `qwenwork`、`order:37`、`active:true`。
+- 登录后实测（2026-12-28 16:42 授权，16:43 起）：截至 16:47，`.qwenwork-recovery.jsonl` 记录 14 次 `provider_attempt`，全部 `success/completed`（`model: deepseek-flash`，平均 17.2 s，最长 41.7 s），本会话的每次工具调用与回复均走该路由，说明 `registerAdapter`、`PiAiAdapter`、回环 shim 与工具调用在 0.4.0-rc.1 上实际可用。
+- 未验证：这段时间没有失败/重试或触发自动压缩，所以 `retry_decision`（新 `phase: agent/request-finish`）与 `retainTail` 的实际压缩效果尚未在真实请求中出现；二者目前由 DSH 0.4.0-rc.1 的事件契约/配置 schema、代码审阅与离线测试支撑。下一次真实超时重试或长会话压缩时再核对账本与检查点。
 
 ## 验证结果（0.6.0）
 

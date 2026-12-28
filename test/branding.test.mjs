@@ -10,7 +10,7 @@ const json = (relative) => JSON.parse(read(relative))
 test('public plugin metadata and visible settings labels use the Qwenwork API name', () => {
   const manifest = json('package.json')
   assert.equal(manifest.name, 'dsh-qwenwork-guard')
-  assert.equal(manifest.version, '0.6.1')
+  assert.equal(manifest.version, '0.6.2')
   assert.equal(manifest.displayName, 'Qwenwork API')
   assert.match(manifest.description, /^Qwenwork API/)
   for (const locale of ['zh', 'en']) {

@@ -4,10 +4,10 @@
   <p><strong>把千问办公（QwenWork）接入 DeepSeek Harness —— 带 180 秒早停、DSH 步骤级持久自动重试、工具调用参数拼接修复、取消传播与 16 万 token 自动压缩。</strong></p>
   <p>
     <a href="https://github.com/yangfyustc/dsh-qwenwork-guard/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/yangfyustc/dsh-qwenwork-guard/actions/workflows/ci.yml/badge.svg"></a>
-    <img alt="Version 0.6.1" src="https://img.shields.io/badge/version-0.6.1-4D6BFE?style=flat-square">
-    <img alt="DSH ^0.3.0-rc.1" src="https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-111827?style=flat-square">
+    <img alt="Version 0.6.2" src="https://img.shields.io/badge/version-0.6.2-4D6BFE?style=flat-square">
+    <img alt="DSH ^0.4.0-rc.1" src="https://img.shields.io/badge/DSH-%5E0.4.0--rc.1-111827?style=flat-square">
     <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square">
-    <img alt="130 offline tests passing" src="https://img.shields.io/badge/offline_tests-130%20passed-22C55E?style=flat-square">
+    <img alt="132 offline tests passing" src="https://img.shields.io/badge/offline_tests-132%20passed-22C55E?style=flat-square">
   </p>
 </div>
 
@@ -27,7 +27,7 @@
 - **不重复输出。** shim 每次调用仍只发一次上游 HTTP 请求；重试是 DSH 的持久步骤级动作，在已提交的输出/工具结果之后走同一会话历史恢复，不在插件内部偷偷重放 HTTP 流。每次重试都是另一次计费请求。
 - **修复工具调用参数拼接。** 千问办公部分模型会把多个工具调用挤在同一个流式 index 下，把参数拼成 `{"…"}{"…"}` 这样的非法 JSON。插件在 shim 内缓冲 tool-call 增量，用字符串感知的扫描器拆回独立的完整调用（同一工具名，各自独立 id），再交给 DSH；合法参数与真正残缺的参数都保持原样。0.6.1 新增，详见 [变更日志](CHANGELOG.md)。
 - **只记元数据的恢复账本。** 在 `$DSH_HOME/.qwenwork-recovery.jsonl` 追加每次提供方请求的结果，以及 DSH 最终“继续重试 / 交回人工 / 取消”的决定。字段不含提示词、输出、工具参数、请求头或密钥；单文件约 1 MiB 后轮转，只保留当前与上一段；遥测写失败不影响模型请求。
-- **跨 Host 重启自动续跑由 DSH 官方可选 bundle 提供。** 本机已验证的 DSH Desktop `0.3.0-rc.4` profile 已启用随安装自带的 `@deepseek-ai/dsh-session-auto-resume@0.3.0-rc.4`（不是从 registry 安装的旧版，也不是本插件的依赖）；其 entry 为 `enabled:true / fiberPhase:active`，`sessionAutoResume` 服务可查。默认 `policy:resume`（上次 Host 稳定运行后被中断的普通会话自动继续）与 `unsettledPolicy:ask`（启动后过早退出、疑似崩溃循环时先在恢复卡片询问）。它只标记**启用期间新开始的回合**，所以启用时已经运行的本回合不会被继续。其他 profile 如需此能力，应在 DSH 插件页的“更多 → 实验性插件”中自行打开“会话续跑”。
+- **跨 Host 重启自动续跑由 DSH 官方可选 bundle 提供。** 本机 DSH Desktop `0.4.0-rc.1` profile 已启用随安装自带的 `@deepseek-ai/dsh-session-auto-resume@0.4.0-rc.1`（不是从 registry 安装的旧版，也不是本插件的依赖）；其 entry 为 `enabled:true / fiberPhase:active`，`sessionAutoResume` 服务可查。默认 `policy:resume`（上次 Host 稳定运行后被中断的普通会话自动继续）与 `unsettledPolicy:ask`（启动后过早退出、疑似崩溃循环时先在恢复卡片询问）。它只标记**启用期间新开始的回合**，所以启用时已经运行的本回合不会被继续。其他 profile 如需此能力，应在 DSH 插件页的“更多 → 实验性插件”中自行打开“会话续跑”。
 - **约 16 万 token 原生自动压缩。** 只给 `qwenwork/deepseek-flash` 设置更早的策略：到阈值时由 DSH 原生压缩子系统生成摘要，保留近期原文，然后继续会话；其他模型/provider 维持默认。
 - **完整保留原插件能力。** 浏览器登录、账号模型目录、逐模型开关、上下文/图片/思考强度覆盖、图片输入、额度与有效期展示、只读账号探针、逐模型探针与设置页都可继续使用。
 
@@ -39,14 +39,15 @@
 | 真实自动压缩 | 在上下文压力 **470,365 tokens** 时触发；`compaction/start → summary → end` 完整落盘；随后压力降到 **55,166 tokens**，会话继续 |
 | 摘要明细 | 遮蔽旧上下文 **361,442 tokens**；由 `qwenwork/qwen3.8-flash` 摘要，耗时约 **56.5 秒**，未触及 180 秒超时线 |
 | 零积分探针 | 使用新的显式传输，**178 ms** 返回“凭据有效，网关可达”；只读账号接口，不发对话、不生成 token |
-| 离线回归 | **130 / 130** 通过，含真实本机 socket 的首段超时、流空闲、取消传播、SSE 错误、恢复策略、Retry-After、遥测脱敏与工具调用参数拼接修复测试 |
-| 跨重启续跑接线 | 官方 auto-resume `0.3.0-rc.4` 已启用且 `active`，运行中的 `sessionAutoResume` 服务与 Config schema 均已核实；尚未做真实 Host 重启/崩溃后的端到端续跑演练 |
+| 0.4.0-rc.1 适配（0.6.2） | 兼容声明改为 `^0.4.0-rc.1` 后 bundle `enabled:true`、row `enabled:true / fiberPhase:active`，Config 状态 `schema`；设置页 `settings.section` 注册了 `qwenwork` 且 `active:true`；离线回归 **132 / 132** 通过；登录后真实模型调用实测成功（截至 2026-12-28 16:47，账本 14 次 `qwenwork/deepseek-flash` 请求全部成功，含工具调用）；真实自动压缩与失败重试的账本记录尚未触发 |
+| 离线回归 | **132 / 132** 通过，含真实本机 socket 的首段超时、流空闲、取消传播、SSE 错误、恢复策略、Retry-After、遥测脱敏、工具调用参数拼接修复，以及 0.6.2 的 0.4.0-rc.1 兼容声明/事件观察器测试 |
+| 跨重启续跑接线 | 官方 auto-resume `0.4.0-rc.1` 已启用且 `active`，运行中的 `sessionAutoResume` 服务与 Config schema 均已核实；尚未做真实 Host 重启/崩溃后的端到端续跑演练 |
 
 尚未在真实环境等一次连续 180 秒无首段输出的慢请求（该路径由本机 HTTP 测试覆盖）；积分账单的实际扣减也未核对。恢复账本目前只有成功尝试，还没有真实重试或跨重启恢复样本；重启续跑执行器属于 DSH 官方插件，不在本仓库测试集内。完整证据与限制见 [抗挂起与压缩说明](docs/RESILIENCE.md)。
 
 ## 安装
 
-**要求：** DeepSeek Harness Desktop，已验证 `0.3.0-rc.4`；包支持范围为 DSH `^0.3.0-rc.1`。插件没有需要额外安装的第三方运行时依赖，开发测试使用 Node 22.19+ 或 24+。
+**要求：** DeepSeek Harness Desktop，已验证 `0.4.0-rc.1`；包支持范围为 DSH `^0.4.0-rc.1`。插件没有需要额外安装的第三方运行时依赖，开发测试使用 Node 22.19+ 或 24+。
 
 1. 获取本仓库源码：[`yangfyustc/dsh-qwenwork-guard`](https://github.com/yangfyustc/dsh-qwenwork-guard)，可 `git clone https://github.com/yangfyustc/dsh-qwenwork-guard.git`，或在 GitHub Releases 下载打包好的发布包，也可直接使用已下载的目录。
 2. 打开 DSH → **设置 → 插件 → 添加插件**，选择仓库目录 `dsh-qwenwork-guard`。
@@ -143,11 +144,11 @@
 
 ## 兼容性与已知限制
 
-- 面向 DeepSeek Harness Desktop 的 host/client 插件契约；本机在 DSH `0.3.0-rc.4` 验证。DSH 小版本升级后若宿主 API 变化，可能需要调整。
+- 面向 DeepSeek Harness Desktop 的 host/client 插件契约；本机在 DSH `0.4.0-rc.1` 验证（Host 插件激活、Client 设置页注册、离线回归与登录后的真实模型调用）。DSH 小版本升级后若宿主 API 变化，可能需要调整。
 - 千问办公服务端协议与官方签名组件可能随时变化；模型、上下文窗口和可用性以账号目录与实际网关为准，内置快照只是兜底。不支持海外站或企业 VPC 的非标准接口。
 - 只提供单一“是否推理”开关的语义映射：DSH 任何非 `off` 的思考等级都映射为打开推理，不能保证不同等级对应不同推理预算。
 - 大上下文是否稳定取决于上游当前状态；180 秒预算保护的是客户端不无限挂住，不保证上游一定在预算内回复。
-- 原版 86 项离线测试继续保留，0.5.x 新增超时/取消与品牌/图标回归，0.6.0 新增 10 项恢复策略、遥测脱敏、Retry-After 与单次 HTTP 尝试测试，0.6.1 新增 16 项工具调用参数拼接修复测试，共 **130** 项。真实故障注入的持续无人值守数据仍未取得，不能把离线通过写成“零人工接管”已经实现；未验证项已在 [抗挂起与压缩说明](docs/RESILIENCE.md) 标明。
+- 原版 86 项离线测试继续保留，0.5.x 新增超时/取消与品牌/图标回归，0.6.0 新增 10 项恢复策略、遥测脱敏、Retry-After 与单次 HTTP 尝试测试，0.6.1 新增 16 项工具调用参数拼接修复测试，0.6.2 新增 2 项兼容声明与 `agent/request-finish` 观察器测试，共 **132** 项。真实故障注入的持续无人值守数据仍未取得，不能把离线通过写成“零人工接管”已经实现；未验证项已在 [抗挂起与压缩说明](docs/RESILIENCE.md) 标明。
 
 ## 开发与测试
 
