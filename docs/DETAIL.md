@@ -8,6 +8,7 @@ Qwenwork API（技术包名 `dsh-qwenwork-guard`）把千问办公（QwenWork）
 - **进程内回环反代。** 千问办公的推理请求需要 WASM 签名的头、桌面 App 的请求信封，和一个固定的目的地。插件在本机 `127.0.0.1` 起一个只认 OpenAI chat completions 的小服务，把 DSH 的请求改写成签名请求再转发。没有常驻 magpie、没有单独守护进程、没有要记住的端口。
 - **随附官方签名组件。** `.qwenwork-runtime/qoder-auth-wasm/qoder_auth_wasm_bg.wasm` 是千问办公 2.1.0 的官方组件，按 SHA-256 识别并自动使用对应版本，换机器或移动目录都不用重配。组件不属于本项目 MIT 许可范围，见 `THIRD_PARTY_NOTICES.md`。
 - **模型目录跟随账号。** 授权成功后读一次该账号的模型目录，之后可在设置页手动刷新；读不到就用内置快照，不会把模型选择器清空。
+- **可选压缩与诊断，默认关闭。** 设置页「自动压缩」卡片与诊断账本开关都需要手动开启；0.7.0 默认不写 `compaction-basic`、不启用 `command-compact`、不注册诊断监听，也不创建账本文件。
 
 ## 登录
 
@@ -104,6 +105,38 @@ Qwenwork API（技术包名 `dsh-qwenwork-guard`）把千问办公（QwenWork）
 
 **已知局限：** 测试只发一条极小的请求，所以它回答的是「这个模型能不能答」，不是「它能不能扛住你真实对话那么大的请求」。上游在请求过大时会拒绝，一个通过小请求测试的模型，在超长上下文下仍可能被拒。这里没有做「测试请求体积」这一档。
 
+## 自动压缩（可选，默认关闭）
+
+0.7.0 默认不启用自动压缩：`cordis.patch.yml` 只保留 provider `insert` 行与守卫字段，不再包含 `compaction-basic` 覆盖，也不再启用 `command-compact`。0.6.2 的“约 16 万 token 自动压缩”和 `/compact` 因此默认关闭，DSH 按 profile 自身配置运行。
+
+需要时到 **设置 → Qwenwork API → 自动压缩** 卡片手动打开：
+
+| 设置 | 默认值 | 含义 |
+| --- | ---: | --- |
+| **启用自动压缩** | 关闭 | 打开后，插件把 qwenwork 已启用模型的策略写入 `compaction-basic` |
+| **阈值比例** | `16%` | 按模型声明的上下文窗口计算触发点；卡片显示估算触发 token（1M 窗口约 160,000） |
+| **摘要模型** | 跟随当前对话模型 | 默认用当前对话模型生成摘要；可选任一已启用的 qwenwork 模型 |
+| **保留近期原文比例** | `3%` | 保留近期原文的占比（1M 窗口约 29,016 tokens）；比例大于 0 时写入 `retainTail: true` |
+
+行为与边界：
+
+- 只对当时**已启用**的 qwenwork 模型写入/更新 `compaction-basic.modelPolicies`，并写入 `auto: true`；重新应用时按当时的模型开关与摘要模型选择重算，不再启用的模型按撤销规则恢复/移除其策略。
+- 只有 `compaction-basic` 行原本禁用时，才由本插件打开它；关闭时撤销本插件写入的 qwenwork 策略（原本已有策略的模型恢复原样，原本没有的移除），恢复本插件改动前的 `auto` 设置，并且仅当该行是本插件打开时才恢复为禁用。其他 provider 的行与策略不动。
+- 不自动启用 `command-compact`（`/compact` 默认仍不可用）；不直接读写用户的 `cordis.patch.yml`，写入经 DSH 宿主配置服务完成。
+- **profile 级只有一个 `compaction-basic`**：一旦开启，其他 provider 也会按 DSH 默认策略参与自动压缩；本插件只改 qwenwork 模型的策略。
+- 摘要模型若在设置页被停用，再次应用时回退为“跟随当前对话模型”。
+- 宿主压缩服务缺失或写入失败时，卡片显示未应用及原因；这不影响 provider 加载与模型调用。
+- 设置与撤销所需状态保存在 `$DSH_HOME/.qwenwork-compaction.json`（历史兼容，以及本插件覆盖前的策略/`auto`、写入的策略与该行是否由本插件打开的记录）。
+- 约 16 万/2.9 万是默认估算，不是上游保证的安全阈值；很大的单条工具结果或图片仍可能使压力一步越线后再触发。在 qwenwork 对话中摘要消耗公司账号积分，费用以账单为准；其他 provider 的摘要按其自身计费。
+
+若要恢复 0.6.2 的旧默认（仅 `qwenwork/deepseek-flash`、摘要固定 `qwen3.8-flash`、同时启用 `/compact`），需要在 profile 的 `cordis.patch.yml` 中手动维护 `compaction-basic` / `command-compact`；片段见 [README「从 0.6.x 升级到 0.7.0」](../README.md#从-06x-升级到-070)。那是用户自担的高级手动配置，不是 0.7.0 插件的默认写入，也不受设置页关闭/撤销逻辑管理。
+
+## 诊断账本（默认关闭）
+
+`telemetryEnabled` 默认 `false`。关闭时不注册 `agent/request-finish` 监听、不写入、不创建 `$DSH_HOME/.qwenwork-recovery.jsonl`，也不会删除已有文件。需要排查时，在 **设置 → Qwenwork API → 诊断** 打开诊断账本开关（保存到插件自身配置并重新加载插件），或在插件配置中显式设置 `telemetryEnabled: true`。
+
+开启后，账本追加时间、事件/阶段、错误分类、HTTP 状态、模型 id、耗时与接管计数等白名单元数据，不含提示词、响应正文、工具参数、请求头、令牌、密钥或错误原文；单文件默认约 1 MiB 后轮转，只保留当前与上一段，写失败不影响模型请求。`recovery` 是历史文件名，账本仅用于诊断，不承诺“恢复”能力。关闭诊断不会清理已有账本；再次开启才会继续追加。
+
 ## 配置
 
 默认自动加载插件目录内的签名组件，路径相对于插件位置解析，与启动目录无关。也会自动查找常见安装位置（含 Windows 的版本子目录）。要覆盖时，在插件根目录把 `.qwenwork.example.json` 复制成 `.qwenwork.local.json` 改 `appPath`，或在启动 DSH 前设环境变量：
@@ -117,6 +150,8 @@ Qwenwork API（技术包名 `dsh-qwenwork-guard`）把千问办公（QwenWork）
 
 环境变量优先于本地配置。`.qwenwork.local.json` 不要提交到 Git。
 
+设置页的两个显式开关也保存在本机：诊断开关写入插件自身配置（`telemetryEnabled`），自动压缩设置与撤销状态写入 `$DSH_HOME/.qwenwork-compaction.json`。两者默认关闭；0.7.0 的默认补丁不会替你打开它们。已有账本文件不会被升级删除。
+
 ## 常见问题
 
 - **找不到签名组件：** 检查 `.qwenwork-runtime` 目录是否完整；自定义路径时按上面两张表检查。设置页的「签名组件」一行会显示实际加载到的版本，或缺失原因。
@@ -124,12 +159,18 @@ Qwenwork API（技术包名 `dsh-qwenwork-guard`）把千问办公（QwenWork）
 - **模型列表没更新：** 点设置页的「刷新列表」。目录请求失败时会继续用缓存，没有缓存才用内置快照。
 - **一附加图片就报 `pi-ai image input requires the durable attachment service` 或 `Image request width must be a positive integer.`：** 两条都是本插件适配层缺件，不是上游拒绝，也不是「图片」开关没打开——0.4.2 之前没接 DSH 的附件存储，0.4.3 之前没给 pi-ai 的请求图预算，所以图片轮次在 DSH 里就走不下去。升到 0.4.3 后重启 DSH（插件在启动时加载）即可。
 - **DeepSeek-V4.1-Flash 到输出上限却没有正文或工具调用：** 通常是思考用尽了单次输出预算，不是上下文满了。在消息里指定第一个小步骤，或换个模型。插件不会自行换模型；0.6.0 起默认允许 DSH 对空响应/无效工具参数做有界自动重试，重试仍失败时需要人调整步骤或模型。
+- **升级到 0.7.0 后不再提前自动压缩、`/compact` 也不可用了：** 这是 0.7.0 的默认收敛。需要时在设置页「自动压缩」卡片显式开启，或按 [README 的迁移片段](../README.md#从-06x-升级到-070) 在 profile 中手动维护 `compaction-basic` / `command-compact`。
+- **为什么没有 `.qwenwork-recovery.jsonl`：** 诊断账本默认关闭，不注册监听也不创建文件。需要时在设置页「诊断」打开诊断开关，或显式设 `telemetryEnabled: true`；关闭诊断不会删除已有文件。
+- **插件没接管 `qwenwork`，日志报 `DUPLICATE_ADAPTER`：** 旧包 `dsh-connect-qwenwork` 或其他 adapter 仍占用该路由。0.7.0 不再每 100ms 轮询等待，会一次性明确报错/写日志；先禁用占用者，再重新启用本插件或重启 DSH。
+- **开启自动压缩后其他 provider 也会参与吗：** 会。profile 级只有一个 `compaction-basic`，本插件只改 qwenwork 已启用模型的策略，其他 provider 按 DSH 默认策略参与自动压缩。若卡片提示未应用，先看显示的宿主服务缺失或写入失败原因；这不影响 provider 正常加载。
 
 ## 隐私与兼容性
 
 - 插件不把 DSH 会话同步到千问办公的聊天列表。发给模型的提示词、上下文、工具结果和图片仍由千问办公服务端处理；用组织账号前请确认组织的审计和数据处理政策。
 - 凭据只存在本机 `$DSH_HOME`，不出现在 profile 设置里，也不会发给浏览器那一半。
-- `$DSH_HOME/.qwenwork-recovery.jsonl` 是本插件自有的恢复元数据账本，不是 DSH 会话事件：不保存消息正文、提示词、输出、工具参数、请求头、令牌或错误原文；不含任何凭据。
+- `$DSH_HOME/.qwenwork-recovery.jsonl` 是本插件自有的诊断元数据账本（历史文件名），默认关闭、不创建也不写入，不是 DSH 会话事件：开启后也不保存消息正文、提示词、响应正文、工具参数、请求头、令牌、密钥或错误原文；不含任何凭据，不承诺“恢复”能力。
+- `$DSH_HOME/.qwenwork-compaction.json` 只保存自动压缩设置与本插件写入/撤销所需的状态（含被覆盖前的原策略与 `auto`），不含凭据、提示词或会话内容；仅在你于设置页点击「应用设置」（启用、调整或关闭自动压缩）时写入。
+- **兼容性声明不锁 DSH 版本**：不写 `engines.dsh`；`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-llm-pi-ai`、`@earendil-works/pi-ai` 由宿主提供，在 `peerDependencies` 中以 `"*"` 声明。它们也是 DSH 重载 linked-profile 插件时解析宿主共享包的必要条件；`"*"` 不形成固定版本门槛，但宿主 API 真的变化时仍可能需要适配。
 - 插件不关闭 TLS 校验，也不对公网开监听端口。不支持海外站或企业 VPC；官方客户端或服务接口升级可能影响兼容性。
 
 [![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness)

@@ -17,7 +17,18 @@ const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, '..', 'lib', 'client.js'), 'utf8')
 
 const fixtures = {
-  signedOut: { loggedIn: false, models: [], runtime: { available: true, version: '2.1.0', releaseVersion: '2.1.0-26111906' } },
+  signedOut: {
+    loggedIn: false,
+    models: [],
+    runtime: { available: true, version: '2.1.0', releaseVersion: '2.1.0-26111906' },
+    store: 'D:\\.dsh\\.qwenwork-auth.json',
+    telemetry: { enabled: false, file: 'D:\\.dsh\\.qwenwork-recovery.jsonl', maxBytes: 1048576, canEdit: true },
+    compaction: {
+      enabled: false, thresholdRatio: 0.16, retainRatio: 0.03, summaryModel: '', targets: [],
+      applied: false, available: true, canApply: true, rowFound: true, rowEnabled: false, rowActive: false, rowAuto: false,
+      host: { configEditor: true, pluginManager: true, rowFound: true, rowEnabled: false, rowActive: false },
+    },
+  },
   waiting: { loggedIn: false, loggingIn: true, models: [], runtime: { available: true, version: '2.1.0', releaseVersion: '2.1.0-26111906' } },
   signedIn: {
     loggedIn: true,
@@ -51,6 +62,15 @@ const fixtures = {
     modelsRefreshedAt: Date.now(),
     store: 'D:\\.dsh\\.qwenwork-auth.json',
     runtime: { available: true, version: '2.1.0', releaseVersion: '2.1.0-26111906' },
+    telemetry: { enabled: false, file: 'D:\\.dsh\\.qwenwork-recovery.jsonl', maxBytes: 1048576, canEdit: true },
+    compaction: {
+      enabled: true, thresholdRatio: 0.16, retainRatio: 0.03, summaryModel: 'qwen4-max', targets: [
+        { model: 'qwork-auto', name: '千问办公 · 标准', contextWindow: 1000000, thresholdTokens: 160000, retainTokens: 29016 },
+        { model: 'qwen4-max', name: 'Qwen4-Max', contextWindow: 500000, thresholdTokens: 80000, retainTokens: 14016 },
+      ],
+      applied: true, available: true, canApply: true, rowFound: true, rowEnabled: true, rowActive: true, rowAuto: true,
+      host: { configEditor: true, pluginManager: true, rowFound: true, rowEnabled: true, rowActive: true },
+    },
   },
 }
 
@@ -88,6 +108,7 @@ function render(statusFixture, { loginPending = false } = {}) {
       return [typeof initial === 'function' ? initial() : initial, () => {}]
     },
     useEffect() {},
+    useRef(initial) { return { current: initial } },
   }
 
   const window = {
@@ -131,7 +152,13 @@ function render(statusFixture, { loginPending = false } = {}) {
 
 /** Expand a card component element into the node the browser paints. */
 function paint(card) {
-  return card.type(card.props)
+  let node = card.type(card.props)
+  // Card wrappers (compaction, diagnostics) return a <Card> element; expand
+  // those too so the validation reads the same painted section the browser gets.
+  while (node !== null && node !== undefined && typeof node.type === 'function') {
+    node = node.type(node.props)
+  }
+  return node
 }
 
 const seen = {}
@@ -144,7 +171,7 @@ const seen = {}
   if (header.type !== 'header') throw new Error('the page must start with a header')
   console.log('section:', seen.section)
   console.log('header:', header.children.map((child) => child.children.join('')).join(' / '))
-  if (cards.length !== 2) throw new Error('signed out must paint account + diagnostics, got ' + cards.length)
+  if (cards.length !== 3) throw new Error('signed out must paint account + compaction + diagnostics, got ' + cards.length)
   const painted = cards.map(paint)
   for (const node of painted) {
     if (node.props.className !== 'dsq-card') throw new Error('each section must paint a dsq-card')
@@ -154,6 +181,8 @@ const seen = {}
   if (titles.some((title) => title.includes('可用模型'))) {
     throw new Error('a signed-out panel must not advertise a model card')
   }
+  if (!titles.some((title) => title.includes('自动压缩'))) throw new Error('the optional auto-compaction card must be painted')
+  if (!titles.some((title) => title.includes('诊断'))) throw new Error('the diagnostics card must be painted')
   const text = JSON.stringify(tree)
   if (!text.includes('登录')) throw new Error('a signed-out panel must offer the login action')
 }
@@ -175,13 +204,15 @@ const seen = {}
 {
   const { tree } = render(fixtures.signedIn)
   const painted = tree.children.slice(1).map(paint)
-  if (painted.length !== 3) throw new Error('signed in must paint account + models + diagnostics, got ' + painted.length)
+  if (painted.length !== 4) throw new Error('signed in must paint account + models + compaction + diagnostics, got ' + painted.length)
   const titles = painted.map((node) => node.children[0].children.map((child) => (Array.isArray(child.children) ? child.children.join('') : '')).join(''))
   console.log('signed-in cards:', titles.join(', '))
   // The models card counts what is on, not what exists: 2 of 3 here.
   if (!titles.some((title) => title.includes('可用模型（2/3）'))) {
     throw new Error('the models card must count enabled over total, got ' + titles.join(' | '))
   }
+  if (!titles.some((title) => title.includes('自动压缩'))) throw new Error('the optional auto-compaction card must be painted')
+  if (!titles.some((title) => title.includes('诊断'))) throw new Error('the diagnostics card must be painted')
   const accountText = JSON.stringify(painted[0])
   if (!accountText.includes('12,480')) throw new Error('the balance must be shown')
   if (!accountText.includes('so***@example.com')) throw new Error('the account must be masked')
@@ -230,6 +261,7 @@ const seen = {}
         return [typeof initial === 'function' ? initial() : initial, () => {}]
       },
       useEffect() {},
+      useRef(initial) { return { current: initial } },
     }
     let renderSlot = 0
     const window = {
@@ -286,6 +318,21 @@ const seen = {}
   const autoNode = rowFor('qwork-auto')
   if (autoNode === undefined) throw new Error('the reasoning model row must be painted')
   if (!JSON.stringify(autoNode).includes('思考强度')) throw new Error('a reasoning model must offer a thinking level')
+
+  // The optional auto-compaction card shows the estimated trigger tokens from
+  // the enabled models' context windows and never hides the host's truth.
+  const compactionText = JSON.stringify(painted[2])
+  if (!compactionText.includes('估算触发阈值')) throw new Error('the compaction card must show the token estimate')
+  if (!compactionText.includes('80,000 – 160,000')) throw new Error('the estimate must cover every enabled model window')
+  if (!compactionText.includes('已生效')) throw new Error('the applied compaction state must be shown')
+  if (!compactionText.includes('跟随当前对话模型')) throw new Error('the summary model must offer follow-current')
+  if (!compactionText.includes('不会直接编辑 profile 的 cordis.patch.yml')) throw new Error('the card must say it does not edit the profile patch')
+
+  // Diagnostics exposes the opt-in ledger switch and its zero-write default.
+  const diagnosticsText = JSON.stringify(painted[3])
+  if (!diagnosticsText.includes('启用诊断账本')) throw new Error('the diagnostics card must carry the ledger switch')
+  if (!diagnosticsText.includes('不会注册请求监听')) throw new Error('the diagnostics card must say off means zero listener/writes')
+  if (!diagnosticsText.includes('.qwenwork-recovery.jsonl')) throw new Error('the ledger path must be shown')
 }
 
 // ---- helpers ---------------------------------------------------------------

@@ -2,14 +2,21 @@
 # The account is authorized from the plugin's settings card: one browser
 # authorization, no API key and no pasted code.
 #
-# Guard defaults (0.6):
+# Guard defaults (0.7):
 # - wait at most 180 s for the first useful output;
 # - allow at most 180 s with no semantic stream progress after it starts;
 # - hand transient failures to DSH llm-retry: five persisted step retries with
 #   bounded exponential backoff (500 ms .. 10 s, 10% jitter), at most 50 s of
-#   scheduled waiting in total; each retry is a newly billed provider request;
-# - record metadata-only recovery events in $DSH_HOME/.qwenwork-recovery.jsonl.
+#   scheduled waiting in total; each retry is a newly billed provider request.
 # The shim itself still makes exactly one upstream HTTP attempt per call.
+#
+# Diagnostics and auto-compaction are opt-in and are NOT configured here:
+# - the metadata-only diagnostic ledger stays off unless telemetryEnabled is
+#   explicitly enabled in settings (or in this row);
+# - automatic compaction stays off by default. Enabling it in the settings
+#   card writes only qwenwork model policies into DSH's compaction-basic row;
+#   this bundle no longer overrides that row and no longer enables
+#   command-compact. See CHANGELOG.md for the manual migration snippet.
 - insert:
     - id: dsh-qwenwork-guard
       name: dsh-qwenwork-guard
@@ -20,34 +27,3 @@
         retryInitialDelayMs: 500
         retryMaxDelayMs: 10000
         retryJitterRatio: 0.1
-        telemetryEnabled: true
-        telemetryMaxBytes: 1048576
-
-# Compression stays in DSH's built-in compaction subsystem, not in the qwenwork
-# shim. In DSH 0.4 the default threshold for an advertised 1M-token window is
-# ~900k (thresholdRatio 0.9), well above the ~233k region where this account
-# first showed slow responses. Tune only the qwenwork/deepseek-flash route:
-# compact at ~160k, keep ~29k of recent history verbatim after the checkpoint,
-# and write summaries through the company account too. DSH 0.4 defaults
-# retainTail to false, and retainRatio only applies with retainTail: true.
-# Self-hosted / other providers keep the DSH defaults.
-- id: compaction-basic
-  name: "@deepseek-ai/dsh-compaction-basic"
-  disabled: false
-  config:
-    auto: true
-    modelPolicies:
-      - provider: qwenwork
-        model: deepseek-flash
-        thresholdRatio: 0.16
-        retainTail: true
-        retainRatio: 0.03
-        summarizationProvider: qwenwork
-        summarizationModel: qwen3.8-flash
-
-# The DSH desktop composition ships the compaction backend disabled in this
-# profile. Expose the same backend's idle-only manual trigger as well; its
-# lifecycle stays in DSH and uses the policy above.
-- id: command-compact
-  name: "@deepseek-ai/dsh-command-compact"
-  disabled: false

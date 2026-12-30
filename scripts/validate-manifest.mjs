@@ -55,6 +55,35 @@ for (const field of ['name', 'version', 'description', 'license', 'type', 'main'
 if (manifest.type !== 'module') fail('package.json "type" must be "module": the Host loads the plugin as ESM')
 if (manifest.name !== 'dsh-qwenwork-guard') notes.push(`package name is "${manifest.name}"`)
 
+// DSH's compatibility gate reads `engines.dsh` alone when present, otherwise every
+// `@deepseek-ai/dsh*` peer range. A pinned range lets a host prerelease update
+// mark the plugin incompatible and disable it as `incompatible-version`, so the
+// manifest keeps DSH compatibility unpinned. The shared runtime packages must
+// still be declared as peers: DSH's linked-profile resolver only supplies them
+// to an importer whose package lists them, and a reload without them fails with
+// ERR_MODULE_NOT_FOUND and takes the provider down. Wildcards declare the
+// runtime dependency without reintroducing the version gate.
+if (manifest.engines !== undefined && Object.hasOwn(manifest.engines, 'dsh')) {
+  fail('package.json must not declare engines.dsh: a DSH prerelease update would disable the plugin')
+}
+for (const name of [
+  '@deepseek-ai/schemastery',
+  '@deepseek-ai/dsh-llm',
+  '@deepseek-ai/dsh-llm-pi-ai',
+  '@earendil-works/pi-ai',
+]) {
+  if (manifest.peerDependencies?.[name] !== '*') {
+    fail(`package.json must declare runtime peer "${name}" as "*": a linked profile plugin cannot resolve it on reload without that declaration`)
+  }
+}
+for (const name of Object.keys(manifest.peerDependencies ?? {})) {
+  if (name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')) {
+    if (manifest.peerDependencies[name] !== '*') {
+      fail(`package.json DSH peer "${name}" must be "*" and never a pinned range: a DSH prerelease update would disable the plugin`)
+    }
+  }
+}
+
 // The runtime entry.
 if (typeof manifest.main === 'string') mustExist(manifest.main.replace(/^\.\//, ''), 'manifest.main')
 

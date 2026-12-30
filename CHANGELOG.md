@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.7.0 — 2026-12-30：默认收敛，诊断与自动压缩改为显式开启
+
+### Changed
+
+- **默认 patch 收敛**：`cordis.patch.yml` 只保留 provider `insert` 行与守卫字段（`firstOutputTimeoutMs: 180000`、`streamIdleTimeoutMs: 180000`、`maxRetries: 5`、`retryInitialDelayMs: 500`、`retryMaxDelayMs: 10000`、`retryJitterRatio: 0.1`）。不再显式写入 `telemetryEnabled` / `telemetryMaxBytes` 开启诊断，不再包含 `compaction-basic` 覆盖，也不再启用 `command-compact`；0.6.2 的“约 16 万 token 自动压缩”和 `/compact` 在 0.7.0 默认关闭，profile 保持自身压缩配置。
+- **诊断账本默认关闭**：`telemetryEnabled` 默认值由 `true` 改为 `false`。关闭时不注册 `agent/request-finish` 监听、不写入、不创建 `$DSH_HOME/.qwenwork-recovery.jsonl`，也不会删除已有文件。只有显式开启诊断后才记录时间、事件/阶段、错误分类、HTTP 状态、模型 id、耗时与接管计数等白名单元数据，不含提示词、响应正文、工具参数、请求头、令牌、密钥或错误原文。文件名沿用历史命名 `.qwenwork-recovery.jsonl`，仅用于诊断，不承诺“恢复”能力。设置页提供诊断开关，保存到插件自身配置。
+- **移除 `DUPLICATE_ADAPTER` 的 100ms 轮询**：若 `qwenwork` 路由已被其他 adapter 占用，注册一次性给出明确错误/日志，不再每 100ms 重试直到旧 adapter 释放。README 与 `docs/RESILIENCE.md` 中“可并存迁移、旧包释放后自动接管”的旧表述已删除，迁移顺序改为先禁用旧包、再启用新包（必要时重新启用或重启）。
+- **不锁定 DSH 版本，但恢复运行时共享包 peer 声明**：继续不声明 `engines.dsh`；`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-llm-pi-ai`、`@earendil-works/pi-ai` 在 `peerDependencies` 中全部写成 `"*"`。这些声明是 DSH 的 linked-profile 解析在重载时向本插件提供宿主共享包的必要条件；`"*"` 不形成固定版本门槛，宿主升级到新的预发布版本不会因 `incompatible-version` 自动停用。
+
+### Fixed
+
+- **修复重载插件后 `qwenwork` provider 消失**：0.6.3 删除全部 `peerDependencies` 后，DSH 对 linked profile 插件不再路由宿主共享包；重载时 `@deepseek-ai/schemastery` 等 import 报 `ERR_MODULE_NOT_FOUND`，row 未激活，provider 随之消失。0.7.0 恢复上述四个 `"*"` peer，`engines.dsh` 保持不声明；`test/compatibility.test.mjs` 与 `scripts/validate-manifest.mjs` 改为断言四个 peer 都存在且 DSH peer 只能为 `"*"`。本机 `set_bundle` 返回 `application:"applied"`，row `include:dsh-qwenwork-guard` 为 `enabled:true / fiberPhase:active`。
+
+### Added
+
+- **可选显式自动压缩（设置页「自动压缩」卡片，默认关闭）**：提供「启用自动压缩」开关、「阈值比例」（默认 16%，卡片显示估算触发 token）、「摘要模型」（默认跟随当前对话模型，可选已启用的 qwenwork 模型）与「保留近期原文比例」（默认 3%）。
+  - 只对当时已启用的 qwenwork 模型写入 `compaction-basic` 的 `modelPolicies`；只在 `compaction-basic` 行原本禁用时由本插件打开它。
+  - 关闭时撤销本插件写入的 qwenwork 策略，且仅当该行是本插件打开时才恢复为禁用；不碰其他 provider 的行/策略。
+  - 不自动启用 `command-compact`，不直接读写用户的 `cordis.patch.yml`；写入经 DSH 宿主配置服务完成。
+  - profile 级只有一个 `compaction-basic`：开启后其他 provider 也会按 DSH 默认策略参与自动压缩，本插件只改 qwenwork 模型策略。
+  - 摘要模型若被停用，重新应用时回退为跟随当前对话模型；宿主压缩服务缺失或写入失败时卡片显示未应用原因，不影响 provider 加载。
+  - 设置与撤销状态保存在 `$DSH_HOME/.qwenwork-compaction.json`（用于历史兼容，并记录本插件覆盖前的策略/`auto`、写入的策略以及该行是否由本插件打开）。
+- **设置页诊断开关**：用于显式开启诊断账本，默认关闭；保存到插件自身配置。关闭时不注册监听、不创建或写入账本，也不删除既有账本。
+
+### Removed
+
+- 默认 `cordis.patch.yml` 中的 `compaction-basic` 覆盖、`command-compact` 启用，以及“约 16 万 token 自动压缩 / `/compact` 开箱可用”的默认行为。
+- 默认开启的诊断账本写入与 `agent/request-finish` 监听注册（未显式开启诊断时不再发生）。
+- `DUPLICATE_ADAPTER` 的 100ms 轮询等待；注册冲突现在是一次性明确报错/日志。
+
+### Migration（从 0.6.2 / 0.6.3 升级到 0.7.0）
+
+- **默认不再提前压缩**：升级后不会在约 16 万 token 提前触发自动压缩，`/compact` 也不再自动可用。要恢复 0.6.2 的旧行为，可在 profile 的 `cordis.patch.yml` 手动维护以下片段——这是**用户自担的高级手动配置**，不是 0.7.0 插件的默认写入，也不受设置页“关闭即撤销”逻辑管理：
+
+```yaml
+- id: compaction-basic
+  name: "@deepseek-ai/dsh-compaction-basic"
+  disabled: false
+  config:
+    auto: true
+    modelPolicies:
+      - provider: qwenwork
+        model: deepseek-flash
+        thresholdRatio: 0.16
+        retainTail: true
+        retainRatio: 0.03
+        summarizationProvider: qwenwork
+        summarizationModel: qwen3.8-flash
+- id: command-compact
+  name: "@deepseek-ai/dsh-command-compact"
+  disabled: false
+```
+
+  该片段与旧版默认写入一致：只覆盖 `qwenwork/deepseek-flash`，约 16 万 token 触发、保留约 2.9 万 token 近期原文，摘要固定走 `qwenwork/qwen3.8-flash`，并启用 `/compact`。手动启用后，profile 中其他 provider 也会按 DSH 默认策略参与自动压缩。也可以改用设置页「自动压缩」卡片：它只写 qwenwork 已启用模型的策略，但不会启用 `command-compact`。
+- **诊断账本不再默认记录**：在设置页打开诊断开关，或在插件配置中显式设置 `telemetryEnabled: true` 后才会记录。升级不会删除已有账本文件，也不会自动开启诊断；关闭诊断后不再追加，已有文件保留。
+- **旧包迁移**：若曾安装 `dsh-connect-qwenwork` 且仍占用 `qwenwork`，新插件会一次性报 `DUPLICATE_ADAPTER` 而不再等待。先禁用旧包，再重新启用本插件（或重启 DSH）完成注册。
+
+### 验证口径
+
+离线测试 **144/144** 通过；`scripts/validate-manifest.mjs` 与 `scripts/client.mjs` 通过。测试覆盖默认 patch 收敛、运行时 peer 声明与不锁定 DSH 版本、`telemetryEnabled` 默认 `false` 时的零监听/零写入/不创建文件、显式诊断开启后的白名单与轮转、显式压缩的写入/撤销/行状态恢复与摘要模型回退、`command-compact` 不被插件启用、`DUPLICATE_ADAPTER` 一次性报错等。本机 DSH `0.4.0-rc.1` 重载返回 `applied`，row 已激活；升级到 `0.4.0-rc.2` 后再次实测：row 保持 `enabled:true / fiberPhase:active`，只读账号探针 230 ms 返回“凭据有效，网关可达”，模型目录 14 项中 12 项启用，当前会话通过 `qwenwork/deepseek-flash` 完成真实调用。真实账号下 0.7.0 设置页与显式压缩路径的端到端验收尚待补充；历史真实压缩与模型调用记录（0.5.0 / 0.6.2）见 [docs/RESILIENCE.md](docs/RESILIENCE.md)。
+
+## 0.6.3 — 移除 DSH 版本声明，避免预发布升级自动锁插件
+
+- **移除版本锁**：从 `package.json` 删除 `engines.dsh`，并删除整个 `peerDependencies`（`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-llm-pi-ai`、`@deepseek-ai/schemastery`、`@earendil-works/pi-ai`）。DSH 的插件兼容性门禁在存在 `engines.dsh` 时只按它判断，否则检查每个 `@deepseek-ai/dsh*` peer 范围；两者都移除后，宿主升级到新的预发布版本（如 `0.4.0-rc.2`）也不会再以 `incompatible-version` 自动停用本插件。这些共享包仍由 DSH 宿主在运行时提供，插件代码的 import 不变。**（0.7.0 复盘：全部删除会让 linked profile 插件重载时无法解析这些共享包，已改为以 `"*"` 声明四个 peer；见 0.7.0 Fixed。）**
+- **回归防线**：`test/compatibility.test.mjs` 改为断言不存在 DSH 版本声明（`engines.dsh` 与 `peerDependencies` 均不得出现），`scripts/validate-manifest.mjs` 在 `engines.dsh` 或 `@deepseek-ai/dsh*` peer 重新出现时直接失败。0.6.2 的 `agent/request-finish` 观察器与 `retainTail: true` 适配保持不变。
+- **验证口径**：离线测试 **132/132** 通过；`scripts/validate-manifest.mjs`、`scripts/client.mjs` 通过。本机当前运行 DSH `0.4.0-rc.1`，bundle 与 row 保持启用；尚未在 `0.4.0-rc.2` 运行时实测，结论依据 DSH 0.4.0-rc.1 的 `evaluatePluginCompatibility` 判定逻辑：无 `engines.dsh` 且无 `@deepseek-ai/dsh*` peer 时返回“兼容”，与运行时版本号无关。
+
 ## 0.6.2 — 适配 DSH 0.4.0-rc.1
 
 - **兼容声明**：`engines.dsh` 从 `^0.3.0-rc.1` 更新为 `^0.4.0-rc.1`；DSH peer 依赖同步到 `^0.4.0-rc.1`，`@deepseek-ai/schemastery` 同步到当前安装的 `~3.21.0`。`^0.3` 按 SemVer 不覆盖 0.4.0，旧声明会让 DSH 以 `incompatible-version` 跳过整包。

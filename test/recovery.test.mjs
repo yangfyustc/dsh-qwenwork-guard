@@ -201,7 +201,7 @@ test('agent/request-finish observer records only failed qwenwork attempts', () =
 test('the local JSONL ledger is append-only, metadata-only, bounded and fail-open', (t) => {
   const dir = temporaryHome(t)
   const file = join(dir, '.qwenwork-recovery.jsonl')
-  const telemetry = createRecoveryTelemetry({ file, maxBytes: 650, now: () => WHEN })
+  const telemetry = createRecoveryTelemetry({ file, enabled: true, maxBytes: 650, now: () => WHEN })
   const secret = new ProviderError('Bearer must-not-land-in-ledger', 504, 'upstream_first_output_timeout')
   assert.ok(telemetry.providerAttempt({ outcome: 'failed', error: secret, model: 'deepseek-flash', durationMs: 100 }))
   assert.ok(telemetry.retryDecision({ failure: { code: 'SERVER', status: 504, message: 'secret body' }, action: { kind: 'retry' } }))
@@ -230,7 +230,7 @@ test('the local JSONL ledger is append-only, metadata-only, bounded and fail-ope
   assert.equal(existsSync(disabledFile), false)
   const blockedFile = join(dir, 'not-a-file')
   mkdirSync(blockedFile)
-  assert.equal(createRecoveryTelemetry({ file: blockedFile }).providerAttempt({ outcome: 'success' }), null, 'a ledger fault never throws')
+  assert.equal(createRecoveryTelemetry({ file: blockedFile, enabled: true }).providerAttempt({ outcome: 'success' }), null, 'a ledger fault never throws')
 })
 
 test('Retry-After is capped to the configured DSH backoff bound and forwarded by the shim', async (t) => {
@@ -352,4 +352,27 @@ test('an error after partial streaming output is reported once and never replay-
   assert.equal(events.length, 1)
   assert.equal(events[0].outcome, 'failed')
   assert.equal(events[0].errorClass, 'transport')
+})
+
+test('diagnostics default to off: no listener work, no file and no directory', (t) => {
+  const dir = temporaryHome(t)
+  const file = join(dir, 'nested', '.qwenwork-recovery.jsonl')
+  const telemetry = createRecoveryTelemetry({ file })
+  assert.equal(telemetry.enabled, false, 'omitting telemetryEnabled keeps diagnostics off')
+  assert.equal(telemetry.retryDecision({
+    failure: { code: 'SERVER', status: 502, message: 'offline' },
+    action: { kind: 'terminal' },
+    signal: new AbortController().signal,
+  }), null)
+  assert.equal(telemetry.providerAttempt({ outcome: 'success', model: 'deepseek-flash', statusCode: 200, durationMs: 5 }), null)
+  assert.equal(existsSync(file), false)
+  assert.equal(existsSync(join(dir, 'nested')), false, 'no ledger directory may be created while diagnostics are off')
+
+  const enabled = createRecoveryTelemetry({ file, enabled: true })
+  assert.ok(enabled.retryDecision({
+    failure: { code: 'SERVER', status: 502, message: 'offline' },
+    action: { kind: 'terminal' },
+    signal: new AbortController().signal,
+  }) !== null)
+  assert.equal(existsSync(file), true)
 })

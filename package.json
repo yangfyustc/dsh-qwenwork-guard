@@ -1,8 +1,8 @@
 {
   "name": "dsh-qwenwork-guard",
   "displayName": "Qwenwork API",
-  "version": "0.6.2",
-  "description": "Qwenwork API：把千问办公（QwenWork）接入 DeepSeek Harness 的模型供应商插件。保留浏览器授权、模型目录与逐模型能力；接入 DSH 步骤级持久自动重试，配两跳显式超时、180 秒首段或流空闲早停、取消传播、原生上下文自动压缩和仅元数据的本地恢复账本。",
+  "version": "0.7.0",
+  "description": "Qwenwork API：把千问办公（QwenWork）接入 DeepSeek Harness 的模型供应商插件。保留浏览器授权、模型目录与逐模型能力；接入 DSH 步骤级持久自动重试，配两跳显式超时、180 秒首段或流空闲早停与取消传播；自动压缩改为默认关闭、设置页显式启用并可撤销，诊断账本同样改为显式开启。",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -15,8 +15,7 @@
   "type": "module",
   "main": "./lib/index.js",
   "engines": {
-    "node": "^22.19.0 || >=24.0.0",
-    "dsh": "^0.4.0-rc.1"
+    "node": "^22.19.0 || >=24.0.0"
   },
   "exports": {
     ".": "./lib/index.js",
@@ -40,6 +39,12 @@
     "THIRD_PARTY_NOTICES.md",
     ".qwenwork-runtime/qoder-auth-wasm/qoder_auth_wasm_bg.wasm"
   ],
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "*",
+    "@deepseek-ai/dsh-llm": "*",
+    "@deepseek-ai/dsh-llm-pi-ai": "*",
+    "@earendil-works/pi-ai": "*"
+  },
   "scripts": {
     "test": "node --test --test-timeout=30000 \"test/*.test.mjs\"",
     "test:offline": "node --test --test-isolation=none --test-timeout=30000 \"test/*.test.mjs\"",
@@ -63,12 +68,6 @@
         "@deepseek-ai/dsh-client-ui-slots"
       ]
     }
-  },
-  "peerDependencies": {
-    "@deepseek-ai/dsh-llm": "^0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm-pi-ai": "^0.4.0-rc.1",
-    "@deepseek-ai/schemastery": "~3.21.0",
-    "@earendil-works/pi-ai": ">=1.0.0-0 <2.0.0"
   },
   "keywords": [
     "dsh-plugin",

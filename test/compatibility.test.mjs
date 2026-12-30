@@ -4,22 +4,48 @@ import { readFileSync } from 'node:fs'
 
 const read = (relative) => readFileSync(new URL('../' + relative, import.meta.url), 'utf8')
 
-test('DSH 0.4 compatibility declaration and the 0.4 behavior adaptations stay in place', () => {
+test('no DSH version lock is declared and the 0.7 opt-in behavior stays in place', () => {
   const manifest = JSON.parse(read('package.json'))
-  assert.equal(manifest.engines.dsh, '^0.4.0-rc.1')
-  assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-llm'], '^0.4.0-rc.1')
-  assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-llm-pi-ai'], '^0.4.0-rc.1')
-  assert.equal(manifest.peerDependencies['@deepseek-ai/schemastery'], '~3.21.0')
+  // DSH evaluates `engines.dsh` alone when present, else every @deepseek-ai/dsh*
+  // peer range. Any declaration would let a host prerelease update (for example
+  // 0.4.0-rc.2) mark the plugin incompatible and disable it automatically.
+  assert.equal(Object.hasOwn(manifest.engines ?? {}, 'dsh'), false, 'engines.dsh must stay absent')
+  // A linked profile plugin only receives the host's shared packages when the
+  // importing package declares them as peers; without these declarations a
+  // reload cannot resolve @deepseek-ai/schemastery and the provider vanishes.
+  // Keep the declarations but pin them to "*", which never fails the gate and
+  // therefore still lets a host prerelease update load the plugin.
+  const peers = manifest.peerDependencies ?? {}
+  for (const name of [
+    '@deepseek-ai/schemastery',
+    '@deepseek-ai/dsh-llm',
+    '@deepseek-ai/dsh-llm-pi-ai',
+    '@earendil-works/pi-ai',
+  ]) {
+    assert.equal(peers[name], '*', `${name} must stay a wildcard runtime peer`)
+  }
+  for (const [name, range] of Object.entries(peers)) {
+    if (name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')) {
+      assert.equal(range, '*', `${name} must not pin a DSH version range`)
+    }
+  }
 
   const patch = read('cordis.patch.yml')
-  assert.match(
-    patch,
-    /- provider: qwenwork\s+model: deepseek-flash\s+thresholdRatio: 0\.16\s+retainTail: true\s+retainRatio: 0\.03\s+summarizationProvider: qwenwork\s+summarizationModel: qwen3\.8-flash/,
-    'DSH 0.4 ignores retainRatio unless retainTail is true',
-  )
+  const active = patch.split('\n').map((line) => line.replace(/#.*$/, '')).filter((line) => line.trim() !== '').join('\n')
+  assert.doesNotMatch(active, /compaction-basic|command-compact|telemetryEnabled/, '0.7 ships no compaction or telemetry override')
 
   const index = read('lib/index.js')
-  assert.match(index, /ctx\.on\('agent\/request-finish'/)
+  assert.match(
+    index,
+    /if \(guard\.telemetryEnabled\) \{\s*ctx\.on\('agent\/request-finish'/,
+    'the diagnostic listener must only be registered when telemetry is explicitly enabled',
+  )
   assert.doesNotMatch(index, /agent\/request-error/, 'the removed DSH 0.3 event would never fire')
   assert.match(index, /observeRequestFinish\(telemetry, payload, action, PROVIDER\)/)
+  // DUPLICATE_ADAPTER used to start a hidden 100 ms polling loop. 0.7.0 reports
+  // it once and leaves the conflicting provider untouched.
+  assert.doesNotMatch(index, /retryTimer/, 'no adapter polling timer may remain')
+  assert.doesNotMatch(index, /setTimeout\(/, 'adapter registration must not schedule a retry')
+  assert.match(index, /already owned by another adapter \(DUPLICATE_ADAPTER\)/, 'the one-shot error must name the condition')
+  assert.match(index, /Not retrying\./, 'the one-shot error must say no retry will follow')
 })

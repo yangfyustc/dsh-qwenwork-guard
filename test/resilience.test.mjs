@@ -81,7 +81,7 @@ test('guard defaults keep 180 s early stops below DSH and both explicit transpor
   assert.equal(guard.retryInitialDelayMs, 500)
   assert.equal(guard.retryMaxDelayMs, 10_000)
   assert.equal(guard.retryJitterRatio, 0.1)
-  assert.equal(guard.telemetryEnabled, true)
+  assert.equal(guard.telemetryEnabled, false, 'diagnostics are opt-in')
   assert.equal(guard.inner.headersTimeoutMs, 210_000)
   assert.equal(guard.inner.bodyTimeoutMs, 210_000)
   assert.equal(guard.watchdogTimeoutMs, 240_000)
@@ -134,8 +134,10 @@ test('guard retry policy uses the resolved DSH shape with bounded normal-mode re
   assert.throws(() => resolveGuardOptions({ watchdogTimeoutMs: 180_000 }), /greater than/)
 })
 
-test('the bundle config targets qwenwork deepseek-flash at about 160k pressure tokens', () => {
+test('the bundle patch only configures the guard and leaves diagnostics and compaction alone', () => {
   const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  // Remove comments before asserting what the bundle actually configures.
+  const active = patch.split('\n').map((line) => line.replace(/#.*$/, '')).filter((line) => line.trim() !== '').join('\n')
   for (const expected of [
     'firstOutputTimeoutMs: 180000',
     'streamIdleTimeoutMs: 180000',
@@ -143,30 +145,20 @@ test('the bundle config targets qwenwork deepseek-flash at about 160k pressure t
     'retryInitialDelayMs: 500',
     'retryMaxDelayMs: 10000',
     'retryJitterRatio: 0.1',
-    'telemetryEnabled: true',
-    'telemetryMaxBytes: 1048576',
-    'provider: qwenwork',
-    'model: deepseek-flash',
-    'thresholdRatio: 0.16',
-    'retainRatio: 0.03',
-    'summarizationProvider: qwenwork',
-    'summarizationModel: qwen3.8-flash',
-  ]) assert.ok(patch.includes(expected), 'bundle patch must contain ' + expected)
-  // Overriding config does not turn on a disabled row in DSH. The live profile
-  // had compaction-basic and command-compact disabled, so assert both are
-  // explicitly enabled (and the guard remains a distinct insert row).
-  const compaction = patch.slice(patch.indexOf('- id: compaction-basic'))
-  const commandCompact = compaction.slice(compaction.indexOf('- id: command-compact'))
-  assert.match(patch, /- insert:\n\s+- id: dsh-qwenwork-guard\n\s+name: dsh-qwenwork-guard/)
-  assert.match(compaction, /^\- id: compaction-basic\n\s+name: "@deepseek-ai\/dsh-compaction-basic"\n\s+disabled: false\n\s+config:\n\s+auto: true/)
-  assert.match(commandCompact, /^\- id: command-compact\n\s+name: "@deepseek-ai\/dsh-command-compact"\n\s+disabled: false/)
-  // DSH compaction-basic formula documented for 0.3.0-rc.4:
-  // floor(min(W * thresholdRatio, W - reservedOutput - headroom)).
-  const window = 1_000_000
-  const reservedOutput = 32_768
-  const headroom = 65_536
-  assert.equal(Math.floor(Math.min(window * 0.16, window - reservedOutput - headroom)), 160_000)
-  assert.equal(Math.floor((window - reservedOutput) * 0.03), 29_016)
+  ]) assert.ok(active.includes(expected), 'bundle patch must contain ' + expected)
+  assert.match(active, /- insert:\n\s+- id: dsh-qwenwork-guard\n\s+name: dsh-qwenwork-guard/)
+  // 0.7.0 deliberately stops shipping policy for DSH's own subsystems:
+  // diagnostics are opt-in and compaction is applied from the settings card.
+  for (const removed of [
+    'telemetryEnabled',
+    'telemetryMaxBytes',
+    'compaction-basic',
+    'modelPolicies',
+    'command-compact',
+    'thresholdRatio',
+    'retainRatio',
+    'summarizationModel',
+  ]) assert.ok(!active.includes(removed), 'bundle patch must not configure ' + removed)
 })
 
 test('the wrapped pi-ai api injects the owned fetch into both stream entry points only', () => {
