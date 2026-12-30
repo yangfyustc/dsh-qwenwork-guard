@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { createAuthStore } from '../lib/store.mjs'
-import { createCatalog, outputTokenLimit } from '../lib/catalog-store.mjs'
+import { createCatalog, outputTokenLimit, outputTokenLimitMap } from '../lib/catalog-store.mjs'
 import { createShim } from '../lib/shim.mjs'
 import { createPanel } from '../lib/panel.mjs'
 import { beginLogin } from '../lib/login.mjs'
 import { getRuntime } from '../lib/runtime-config.mjs'
 import { prepareQwenworkInfer } from '../lib/wasm.mjs'
 import { FALLBACK_CATALOG } from '../lib/catalog.mjs'
-import { DESKTOP_OUTPUT_TOKENS, GATEWAY } from '../lib/constants.mjs'
+import { DEFAULT_OUTPUT_TOKENS, DESKTOP_OUTPUT_TOKENS, GATEWAY } from '../lib/constants.mjs'
 
 const runtime = { version: '2.1.0', releaseVersion: '2.1.0-26111906' }
 const credentials = {
@@ -58,10 +58,17 @@ test('the fallback catalog carries both tiers and every designated model', () =>
   assert.equal(FALLBACK_CATALOG.get('qwen4-max').vision, true)
 })
 
-test('the output ceiling stays at the desktop budget regardless of the context tier', () => {
-  assert.equal(outputTokenLimit({}), DESKTOP_OUTPUT_TOKENS)
+test('the default output ceiling is 131072 and a lower catalog value still wins', () => {
+  assert.equal(DEFAULT_OUTPUT_TOKENS, 131072)
+  assert.equal(DESKTOP_OUTPUT_TOKENS, 32768, 'the upstream desktop default stays documented but is no longer the plugin default')
+  assert.equal(outputTokenLimit({}), DEFAULT_OUTPUT_TOKENS)
   assert.equal(outputTokenLimit({ maxOutputTokens: 4096 }), 4096)
   assert.equal(outputTokenLimit({ maxOutputTokens: 10_000_000 }), 131072)
+  assert.deepEqual(
+    [...outputTokenLimitMap([{ id: 'default' }, { id: 'lower', maxOutputTokens: 4096 }, { id: 'huge', maxOutputTokens: 10_000_000 }])],
+    [['default', 131072], ['lower', 4096], ['huge', 131072]],
+    'the adapter profile must publish each model\'s effective output limit to DSH',
+  )
 })
 
 test('a login begins with a PKCE challenge and a fresh machine id', () => {

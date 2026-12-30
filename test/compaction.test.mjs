@@ -282,7 +282,7 @@ test('controller enables a disabled row, writes only qwenwork policies and resto
     name: 'DeepSeek-V4.1-Flash',
     contextWindow: 1_000_000,
     thresholdTokens: 160_000,
-    retainTokens: 29_016,
+    retainTokens: 26_067,
   })
   assert.equal(existsSync(file), false, 'status alone must not create the state file')
 

@@ -8,6 +8,11 @@
 # - hand transient failures to DSH llm-retry: five persisted step retries with
 #   bounded exponential backoff (500 ms .. 10 s, 10% jitter), at most 50 s of
 #   scheduled waiting in total; each retry is a newly billed provider request.
+# - auto-continue a qwenwork turn that stops at max-tokens with reasoning only
+#   (no text or tool call): at most two consecutive followups per session; a
+#   human message or a turn ending for another reason resets the count. Every
+#   auto-continue is a newly billed provider request. Set autoContinueEnabled:
+#   false (or autoContinueMaxAttempts: 0) to disable it.
 # The shim itself still makes exactly one upstream HTTP attempt per call.
 #
 # Diagnostics and auto-compaction are opt-in and are NOT configured here:
@@ -27,3 +32,5 @@
         retryInitialDelayMs: 500
         retryMaxDelayMs: 10000
         retryJitterRatio: 0.1
+        autoContinueEnabled: true
+        autoContinueMaxAttempts: 2

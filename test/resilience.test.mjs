@@ -10,6 +10,9 @@ import {
   withHardenedFetch,
   DEFAULT_FIRST_OUTPUT_TIMEOUT_MS,
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  DEFAULT_AUTO_CONTINUE_ENABLED,
+  DEFAULT_AUTO_CONTINUE_MAX_ATTEMPTS,
+  MAX_AUTO_CONTINUE_ATTEMPTS,
 } from '../lib/resilience.mjs'
 import { chatResponse } from '../lib/chat.mjs'
 import {
@@ -82,6 +85,11 @@ test('guard defaults keep 180 s early stops below DSH and both explicit transpor
   assert.equal(guard.retryMaxDelayMs, 10_000)
   assert.equal(guard.retryJitterRatio, 0.1)
   assert.equal(guard.telemetryEnabled, false, 'diagnostics are opt-in')
+  assert.equal(DEFAULT_AUTO_CONTINUE_ENABLED, true, 'bounded auto-continue is on by default')
+  assert.equal(DEFAULT_AUTO_CONTINUE_MAX_ATTEMPTS, 2)
+  assert.equal(MAX_AUTO_CONTINUE_ATTEMPTS, 5)
+  assert.equal(guard.autoContinueEnabled, true)
+  assert.equal(guard.autoContinueMaxAttempts, 2)
   assert.equal(guard.inner.headersTimeoutMs, 210_000)
   assert.equal(guard.inner.bodyTimeoutMs, 210_000)
   assert.equal(guard.watchdogTimeoutMs, 240_000)
@@ -131,6 +139,18 @@ test('guard retry policy uses the resolved DSH shape with bounded normal-mode re
   assert.throws(() => resolveGuardOptions({ retryJitterRatio: 0.6 }), /retryJitterRatio/)
   assert.throws(() => resolveGuardOptions({ telemetryEnabled: 'yes' }), /telemetryEnabled/)
   assert.throws(() => resolveGuardOptions({ telemetryMaxBytes: 1 }), /telemetryMaxBytes/)
+  assert.throws(() => resolveGuardOptions({ autoContinueEnabled: 'yes' }), /autoContinueEnabled/)
+  assert.throws(() => resolveGuardOptions({ autoContinueMaxAttempts: -1 }), /autoContinueMaxAttempts/)
+  assert.throws(() => resolveGuardOptions({ autoContinueMaxAttempts: 6 }), /autoContinueMaxAttempts/)
+  assert.throws(() => resolveGuardOptions({ autoContinueMaxAttempts: 1.5 }), /autoContinueMaxAttempts/)
+  assert.deepEqual(
+    {
+      enabled: resolveGuardOptions({ autoContinueEnabled: false }).autoContinueEnabled,
+      attempts: resolveGuardOptions({ autoContinueMaxAttempts: 0 }).autoContinueMaxAttempts,
+    },
+    { enabled: false, attempts: 0 },
+    'both disabling spellings are accepted',
+  )
   assert.throws(() => resolveGuardOptions({ watchdogTimeoutMs: 180_000 }), /greater than/)
 })
 
@@ -145,9 +165,11 @@ test('the bundle patch only configures the guard and leaves diagnostics and comp
     'retryInitialDelayMs: 500',
     'retryMaxDelayMs: 10000',
     'retryJitterRatio: 0.1',
+    'autoContinueEnabled: true',
+    'autoContinueMaxAttempts: 2',
   ]) assert.ok(active.includes(expected), 'bundle patch must contain ' + expected)
   assert.match(active, /- insert:\n\s+- id: dsh-qwenwork-guard\n\s+name: dsh-qwenwork-guard/)
-  // 0.7.0 deliberately stops shipping policy for DSH's own subsystems:
+  // 0.7.1 still deliberately leaves policy for DSH's own subsystems alone:
   // diagnostics are opt-in and compaction is applied from the settings card.
   for (const removed of [
     'telemetryEnabled',

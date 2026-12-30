@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.7.1 — 2026-12-30：默认输出上限 131,072 + 有界自动续跑
+
+### Added
+
+- **有界自动续跑（默认开启，可关闭）**：当 `qwenwork` 的一个回合以 `max-tokens` 结束，且该回合最后一条 assistant 消息**只有 reasoning 块**（没有非空正文、没有 tool-call 或其他可见块）时，插件先把一条 `source.kind = 'qwenwork-auto-continue'` 的普通用户消息**装填**为待续跑，等 DSH 把 agent 置为 `idle` 后，再在微任务中调用 `agent.followup()`，由 DSH 自己的 agent loop 启动下一回合。**每次续跑都是一次新的、可能计费的提供方请求。**
+  - **两步投递，避免 Session append 重入**：`turn/end` 发布时 `dsh-session-store` 仍持有 `entry.appending = true`，此时 `followup()` 会经 `inbox.splice` 写入 `agent/inbox/spliced`，被 `publicationEntry()` 以 `session append cannot reenter while another append is being published` 拒绝。因此 `session/event` 的 `turn/end` 只装填；`agent/status` 变为 `idle` 后，控制器在 `queueMicrotask` 中重新校验 `agent.status === 'idle'`、`getAgents().get(sessionId) === agent`、`lifetimeSignal.aborted` 不为真、`inbox.hasPending` 不为真，再调用 `followup()`。不注册定时器；`turn/end` 时 agent 必须仍为 `running`，防止 idle/恢复事件误装填。
+  - **清理与幂等**：每次 `turn/end` 开始、`turn/start`、`agent/status` running、`user/message`、`assistant/message` 都会清除尚未投递的 pending；投递尝试前先清除 pending，成功或失败后都不会因重复 idle 再次投递/再次记日志。`followup()` 可能同步启动下一回合，控制器不假定 followup 后仍为 idle。若在 idle 前有别的监听器唤醒 agent、agent 被替换/中止，或已有待处理输入，则让位且不消耗次数。
+  - **有界**：每个会话连续自动续跑最多 `autoContinueMaxAttempts` 次（默认 `2`，可设 `0–5`；`0` 等价关闭）。达到上限后只记录一次 `auto-continue limit reached` 警告并停止，等待用户输入；同一上限状态下后续停滞不再重复告警。只有人工 `user`、`user-question-reply`、`im` 消息，或任一次非 `max-tokens` 的回合结束，会清零连续计数和告警状态；其余用户角色来源——`runtime-context`、`skill-invocation`、`action-cards`、`compact-checkpoint`、`user-approval`、`agent-message`、`team-message`、`session-auto-resume`、`retry`、`goal`、`schedule`、`webhook` 以及插件自己的 `qwenwork-auto-continue`——都不会清零，避免系统消息把上限悄悄放大。
+  - **让位与边界**：若 `turn/end` 时 `agent.inbox.hasPending` 为真（例如用户在回合运行期间又发了消息），自动续跑跳过并把下一回合让给已有输入；排队的非人工消息不会刷新次数。路由不是本插件拥有的 `qwenwork`、最后一条 assistant 已有正文/工具调用时均不触发。不调用 `compactNow()`，不改写 provider 请求，不更换模型，不新增 HTTP 层重试，也不与 DSH `llm-retry` 的步骤级重试争抢职责。跨重启恢复仍由官方 `@deepseek-ai/dsh-session-auto-resume` 负责，本功能只处理当前活跃会话中“`max-tokens` 且只有 reasoning”的停滞，不在 Host 启动/恢复时补续。
+  - **配置**：`autoContinueEnabled`（默认 `true`）与 `autoContinueMaxAttempts`（默认 `2`，`0–5`）；显式 `autoContinueEnabled: false` 或 `autoContinueMaxAttempts: 0` 都关闭。`cordis.patch.yml` 新增这两个默认字段；设置页暂不提供单独开关。
+  - **可观察性**：每次投递成功记录 `auto-continue i/n queued for session … after a reasoning-only max-tokens turn`；达到上限记录一次 `auto-continue limit reached (n/n) … stopping until user input or a completed turn`。续跑消息会像普通用户消息一样持久化在会话事件中，可用其 `source.kind` 区分。
+  - **实现位置**：新增 `lib/auto-continue.mjs`（无 DSH import 的纯决策模块与两段式观察器，便于离线测试）；`lib/index.js` 只在 adapter 注册成功、功能开启且上限大于 0 时挂载 `session/event` 与 `agent/status` 监听；`lib/index.js` 仍不出现 `setTimeout`。`test/auto-continue.test.mjs` 扩到 13 项，新增 Session append 重入保护、两段式异步投递、重复 idle、监听器先唤醒、身份替换/中止、pending 清理和三类人工输入等覆盖。
+
+### Fixed
+
+- **自动续跑曾在 `turn/end` 内同步 `followup()`，在真实 DSH 中必然失败**：本版早期实现在 `session/event` 的 `turn/end` 监听器里直接调用 `agent.followup()`，触发上述 Session append 重入错误；异常被捕获成警告，`attempts` 始终为 0，旧测试的假 agent 没有覆盖这个约束。现改为“`turn/end` 装填、`agent/status` idle 后微任务投递”的两段式，并用会在 append 窗口内抛错的假 agent 覆盖回归。
+- **适配器 profile 未把输出上限暴露给 DSH，导致压缩预留为 0，面板估算与 DSH 实际不一致**：`lib/adapter.mjs` 的 `configuredMaxTokens` 原为空 `Map`；`dsh-llm-pi-ai` 只从该 Map 生成 `modelInfo.defaultMaxTokens`，DSH 的请求头因此没有 `config.maxTokens`，`compaction-basic` 的 `reservedCompletionTokens(header, info.defaultMaxTokens)` 得到 **0**。1M 窗口、`retainRatio: 0.03` 时 DSH 实际 retain 为 **30,000**，而 0.7.0 面板显示的 29,016 与本版早期实现按 131,072 算出的 26,067 都未传给 DSH。现由 `outputTokenLimitMap(resolvedModels())` 为每个模型写入 `configuredMaxTokens`，DSH 会物化 `config.maxTokens`（默认 131,072；目录显式更低的 `max_output_tokens` 仍优先），压缩预留与面板按同一输入计算。该链路按 DSH 源码核对，未在真实重载/压缩中复验。
+
+### Changed
+
+- **默认输出上限从 32,768 提升到 131,072**：`lib/constants.mjs` 新增 `DEFAULT_OUTPUT_TOKENS = MAX_ADAPTER_OUTPUT_TOKENS = 131072`，并将目录、catalog-store 与插件注册中的默认位从 `DESKTOP_OUTPUT_TOKENS = 32768` 改为 `DEFAULT_OUTPUT_TOKENS`；`DESKTOP_OUTPUT_TOKENS` 保留为上游托管默认的事实参考，不再参与请求上限计算。`outputTokenLimit(model)` 只在 `lib/catalog.mjs` 定义一次，`lib/catalog-store.mjs` 重导出，`chat.mjs`、`index.js`、`adapter.mjs`、`compaction.mjs` 共用；`outputTokenLimitMap(models)` 为适配器 profile 生成 `configuredMaxTokens`。目录若显式给出更低的 `max_output_tokens`，仍以目录值为准；超过 131,072 的值继续被夹到 131,072。
+- **自动压缩的保留近期原文估算随输出上限变化**：1M 窗口、`thresholdRatio: 0.16` 时触发阈值仍为 **160,000** tokens（DSH 公式 `min(W×ratio, W−headroom)`，headroom 默认 32,768）；保留近期原文公式中的 `reservedCompletionTokens` 从 32,768 变为 131,072，因此 `retainRatio: 0.03` 的估算从 **29,016** 变为 **26,067**。`lib/compaction.mjs` 的 `estimateCompactionBudgets` 默认参数同步为 `DEFAULT_OUTPUT_TOKENS`，并按每个模型的实际 `outputTokenLimit` 传入。自动压缩仍是默认关闭、显式开启；配合上面的 `configuredMaxTokens` 修复，DSH 的压缩预留与面板估算现在使用同一输出上限。`lib/client.js` 中的 `windowSize - 32768` 是 DSH 的 headroom 默认值镜像，不是输出上限，保持不变。
+- **版本与元数据**：`package.json` 升到 `0.7.1`，README、`docs/DETAIL.md`、`docs/RESILIENCE.md`、`locale/zh.json`、`locale/en.json` 同步新默认值与自动续跑说明；`test/branding.test.mjs` 的版本断言同步。
+
+### 未实测与风险
+
+- **131,072 的真实网关接受度尚未实测**：本版只做了离线校验，没有用真实 qwenwork 账号发送 `max_tokens: 131072` 的请求，也没有在真实回合中触发自动续跑。上游可能接受、截断或拒绝超长输出预算；若拒绝，应以 DSH/网关错误为准，本版不包含自动降级或动态回退。计划验证时请使用最小请求并注意计费。
+- 自动续跑依赖 DSH 0.4 的 `session/event`（`turn/start`、`assistant/message`、`turn/end`）、`agent/status` 的 `idle`/`running` 状态、`ctx.agents.get(id)` 返回的 agent 对象，以及 `followup()` 在 idle 后可被 `wakeDriver()` 唤醒的行为；若宿主小版本改动这些事件形状或 agent 生命周期，可能需要调整。
+- `configuredMaxTokens` 修复与 `turn/end` 重入/idle 投递时序按本机 DSH `0.4.0-rc.2` 源码核对；未在真实 DSH 重载、真实压缩或真实自动续跑回合中复验。
+
+### 验证口径
+
+离线测试 **157/157** 通过（`test/auto-continue.test.mjs` 13 项，原有 144 项全部通过）；`scripts/validate-manifest.mjs` 通过（26 modules / 6 exports）；`scripts/client.mjs` 通过。本版未向真实模型发请求，未消耗积分，也未在真实会话中验证 131,072 输出预算、自动续跑触发或 DSH 压缩预留；真实 DSH 重载与设置页端到端验收尚待补充。
+
 ## 0.7.0 — 2026-12-30：默认收敛，诊断与自动压缩改为显式开启
 
 ### Changed
@@ -91,7 +125,7 @@
 - **仅元数据的恢复账本**：新增 `lib/telemetry.mjs`，写 `$DSH_HOME/.qwenwork-recovery.jsonl`。每次上游 HTTP 尝试记录成功/失败/取消、错误分类、状态、耗时、模型；每个 DSH 最终决定记录 `retry` / `terminal` / `cancelled`。只有 `terminal` 计一次人工接管；重试与取消不计。字段白名单构造，不含凭据、正文、消息原文、提示词、工具参数或请求头；遥测故障静默降级、不影响请求。单文件默认 1 MiB，超过后轮转，只保留当前和 `.1`。这是插件自有账本，未新增 DSH 事件类型。
 - **配置与可视化契约**：`lib/index.js` 导出 Schemastery `Config` schema，新增 `retryInitialDelayMs`、`retryMaxDelayMs`、`retryJitterRatio`、`telemetryEnabled`、`telemetryMaxBytes`；运行期仍由不依赖额外库的 `resolveGuardOptions` 做默认值和字段间校验。`package.json` 将 `@deepseek-ai/schemastery` 列为 peer；沿用零运行时新增依赖策略。
 - **发布元数据归位**：`package.json` 的 `repository`、`homepage`、`bugs` 指向本项目实际公开仓库 [`yangfyustc/dsh-qwenwork-guard`](https://github.com/yangfyustc/dsh-qwenwork-guard)，README 加入本仓库 CI 徽章与真实 `git clone` 地址，品牌回归测试锁定这些归属，避免再指向派生上游。
-- **仍由 DSH 核心负责的部分**：上下文 checkpoint / `session-checkpoint-policy`、跨进程恢复执行器和 `@deepseek-ai/dsh-session-auto-resume` 均未由插件重新实现。插件不调用 `followup()`，避免与自动续跑争抢或重复发起轮次。**用户明确授权后，本机 profile 已启用随 DSH 安装自带的官方 auto-resume `0.3.0-rc.4`**（`set_bundle` 返回 `applied`，entry `enabled:true / fiberPhase:active`）；这是运行配置，不是本插件的依赖或代码，也未改变 `maxRetries` 等本插件策略。官方默认 `policy:resume` / `unsettledPolicy:ask`；它只标记启用期间的新回合，其跨重启续跑尚未在本会话做真实重启演练。
+- **仍由 DSH 核心负责的部分**：上下文 checkpoint / `session-checkpoint-policy`、跨进程恢复执行器和 `@deepseek-ai/dsh-session-auto-resume` 均未由插件重新实现。插件不调用 `followup()`，避免与自动续跑争抢或重复发起轮次（这是 0.6.0 时的事实；0.7.1 起，插件只对自有 `qwenwork` 路由、仅 reasoning 的 `max-tokens` 回合新增默认开启的有界 `followup()`，见本文件顶部）。**用户明确授权后，本机 profile 已启用随 DSH 安装自带的官方 auto-resume `0.3.0-rc.4`**（`set_bundle` 返回 `applied`，entry `enabled:true / fiberPhase:active`）；这是运行配置，不是本插件的依赖或代码，也未改变 `maxRetries` 等本插件策略。官方默认 `policy:resume` / `unsettledPolicy:ask`；它只标记启用期间的新回合，其跨重启续跑尚未在本会话做真实重启演练。
 - **验证口径**：离线测试 **114/114** 通过，新增 10 项覆盖分类、普通 429 与额度区分、策略上限、Retry-After 上限、遥测白名单与轮转、单次 HTTP 尝试不重放、取消传播、首段超时与流内部分输出后的失败只记一次。真实故障注入的连续无人值守运行仍未完成；“零人工接管”不是本次已证实的结论。
 
 ## 0.5.1 — Qwenwork API 品牌与公开仓库准备

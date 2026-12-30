@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 
 const read = (relative) => readFileSync(new URL('../' + relative, import.meta.url), 'utf8')
 
-test('no DSH version lock is declared and the 0.7 opt-in behavior stays in place', () => {
+test('no DSH version lock is declared and the 0.7.1 safety boundaries stay in place', () => {
   const manifest = JSON.parse(read('package.json'))
   // DSH evaluates `engines.dsh` alone when present, else every @deepseek-ai/dsh*
   // peer range. Any declaration would let a host prerelease update (for example
@@ -48,4 +48,38 @@ test('no DSH version lock is declared and the 0.7 opt-in behavior stays in place
   assert.doesNotMatch(index, /setTimeout\(/, 'adapter registration must not schedule a retry')
   assert.match(index, /already owned by another adapter \(DUPLICATE_ADAPTER\)/, 'the one-shot error must name the condition')
   assert.match(index, /Not retrying\./, 'the one-shot error must say no retry will follow')
+  assert.match(index, /createAutoContinueController/, 'bounded auto-continue must be wired into the plugin')
+  assert.match(index, /ctx\.on\('session\/event'/, 'auto-continue must observe the host session event stream')
+  assert.match(index, /ctx\.on\('agent\/status'/, 'auto-continue must deliver only after the agent reports idle')
+  assert.match(index, /observeStatus\(payload\?\.agent, payload\?\.status\)/, 'the idle listener must forward the live agent and status')
+  assert.match(
+    index,
+    /releaseAdapter !== undefined && guard\.autoContinueEnabled && guard\.autoContinueMaxAttempts > 0/,
+    'auto-continue must stay off when this plugin does not own the route or the feature is disabled',
+  )
+  assert.match(
+    index,
+    /turn\/end`? is published while Session\.append\(\) is still open/,
+    'the wiring must document why delivery is deferred past turn/end',
+  )
+  assert.match(
+    read('lib/auto-continue.mjs'),
+    /AUTO_CONTINUE_SOURCE = 'qwenwork-auto-continue'/,
+    'the continuation message must carry its own persisted source tag',
+  )
+  assert.match(
+    read('lib/auto-continue.mjs'),
+    /cannot\s+reenter/,
+    'the controller must document the Session append reentrancy constraint',
+  )
+  assert.match(
+    read('lib/adapter.mjs'),
+    /configuredMaxTokens: outputTokenLimitMap\(resolvedModels\(\)\)/,
+    'the adapter profile must expose per-model output limits to DSH (header config and compaction reservation)',
+  )
+  assert.match(
+    read('lib/catalog-store.mjs'),
+    /export \{ outputTokenLimit, outputTokenLimitMap \} from '\.\/catalog\.mjs'/,
+    'outputTokenLimit must have one definition',
+  )
 })

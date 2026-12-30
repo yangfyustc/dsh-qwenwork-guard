@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Qwenwork API",
-    "description": "Connect a company-authorized QwenWork account to DeepSeek Harness without an API key or resident gateway. Includes account-driven model discovery, per-model switches, image input and probes; adds explicit two-hop transport timers, 180-second first-output and stream-idle stops, cancellation propagation, and DSH-owned persisted automatic retries, plus opt-in explicit context compaction and a metadata-only diagnostic ledger, both off by default and enabled manually in settings.",
+    "description": "Connect a company-authorized QwenWork account to DeepSeek Harness without an API key or resident gateway. Includes account-driven model discovery, per-model switches, image input and probes; adds explicit two-hop transport timers, 180-second first-output and stream-idle stops, cancellation propagation, and DSH-owned persisted automatic retries; raises the default output ceiling to 131,072 and adds bounded auto-continue for qwenwork max-tokens turns that produced only reasoning (up to 2 consecutive followups by default, can be disabled); plus opt-in explicit context compaction and a metadata-only diagnostic ledger, both off by default and enabled manually in settings.",
     "detail": "docs/DETAIL.md"
   }
 }

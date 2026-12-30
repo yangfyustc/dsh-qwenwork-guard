@@ -1,6 +1,6 @@
 # 第三方来源
 
-本插件的千问办公登录、模型请求、流式响应和运行时发现代码改编自 [tianyn1990/qwenwork-magpie v0.1.0](https://github.com/tianyn1990/qwenwork-magpie/tree/v0.1.0)（提交 `8edf121209eae125c93523ede4d87c9801a1505f`）。上游采用 MIT 许可，版权声明及许可正文保留于 [LICENSE](./LICENSE)。
+本插件的千问办公登录、模型请求、流式响应和运行时发现代码改编自 [tianyn1990/qwenwork-magpie v0.1.0](https://github.com/tianyn1990/qwenwork-magpie/tree/v0.1.0)（提交 `8edf121209eae125c93523ede4d87c9801a1505f`）。上游采用 MIT 许可，其版权声明及许可正文保留于 [LICENSE](./LICENSE)。本仓库新增与修改代码的版权行为 `Copyright (c) 2026 yangfyustc`，与上游声明一并列于 LICENSE。
 
 `lib/wasm.mjs` 的 wasm-bindgen 桥接代码改编自：
 

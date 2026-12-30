@@ -196,6 +196,7 @@ const modules = [
   'lib/index.js',
   'lib/adapter.mjs',
   'lib/account.mjs',
+  'lib/auto-continue.mjs',
   'lib/catalog.mjs',
   'lib/catalog-store.mjs',
   'lib/chat.mjs',
